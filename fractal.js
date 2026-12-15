@@ -34,7 +34,10 @@ css.textContent = `
 #fx .go{margin-top:5px;background:transparent;color:var(--acc);border:1px solid var(--acc);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px;min-height:28px}
 #fx .go:hover{background:rgba(240,185,11,.12)}
 #fx .up{color:var(--up)}#fx .dn{color:var(--dn)}
-#fxMini{height:220px;margin-top:8px;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:none}
+#fx .tfb{background:transparent;border:1px solid transparent;color:var(--mute);border-radius:4px;padding:3px 8px;cursor:pointer;font-size:12px;min-height:28px}
+#fx .tfb:hover{color:var(--ink)}
+#fx .tfb.on{color:var(--acc);border-color:var(--line);background:var(--hov)}
+#fxMini{height:220px;margin-top:4px;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:none}
 #fxMiniR{height:80px;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;overflow:hidden;display:none}
 #fx label{font-size:12px;color:var(--mute);display:flex;gap:6px;align-items:center}
 `;
@@ -47,6 +50,7 @@ api.panel.innerHTML = `<div id="fx">
   <div class="bar" id="fxBar"><i></i></div>
   <div class="msg" id="fxMsg"></div>
   <div id="fxSum"></div>
+  <div id="fxTfs" class="row" style="display:none;margin:8px 0 0;gap:2px">${[["5m","5분"],["15m","15분"],["1h","1시간"],["4h","4시간"],["1d","1일"]].map(([v,l]) => `<button class="tfb" data-mtf="${v}">${l}</button>`).join("")}</div>
   <div id="fxMini"></div><div id="fxMiniR"></div>
   <div id="fxList" style="margin-top:8px"></div>
 </div>`;
@@ -285,6 +289,7 @@ function render() {
     <span style="color:var(--mute)">최근 흐름 ${r.sm.toFixed(0)} · 가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
     최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}<br><button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
 }
+$('fxTfs').addEventListener('click', e => { const b = e.target.closest('[data-mtf]'); if (b) miniSwitch(b.dataset.mtf); });
 $('fxList').addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { select(+g.dataset.go); goTo(+g.dataset.go); return; }
   const m = e.target.closest('.m'); if (m) select(+m.dataset.i);
@@ -315,12 +320,50 @@ api.addOverlay((cx, g) => {
 
 // ---------- 결과 미니 차트 ----------
 let mini = null, miniR = null;
-function hideMini() { $('fxMini').style.display = $('fxMiniR').style.display = 'none'; }
+function hideMini() { $('fxMini').style.display = $('fxMiniR').style.display = $('fxTfs').style.display = 'none'; }
+let miniTf = null;
 function select(i) {
   if (!last || !last.res[i]) return;
   selIdx = i;
   document.querySelectorAll('#fx .m').forEach(m => m.classList.toggle('on', +m.dataset.i === i));
+  miniTf = last.tf; syncMiniTf();
   const {H, win, hz, ma, rsi} = last, e = last.res[i].e, s = e - win + 1, t = e + hz;
+  const rows = [];
+  for (let k = s; k <= t; k++) rows.push({t: H.t[k], o: H.o[k], h: H.h[k], l: H.l[k], c: H.c[k], ma: ma.map(a => a[k]), r: rsi[k]});
+  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e]);
+}
+// 같은 시기를 다른 타임프레임으로 (바이낸스에서 받아서 이평·RSI 계산)
+async function miniSwitch(tf) {
+  if (!last || !last.res[selIdx]) return;
+  miniTf = tf; syncMiniTf();
+  if (tf === last.tf) return select(selIdx);
+  const {H, win, hz, mat} = last, e = last.res[selIdx].e, s = e - win + 1, my = selIdx;
+  const T = api.TF_MS[tf], from = H.t[s] - 250 * T, to = H.t[e + hz] + api.TF_MS[last.tf];
+  if ((to - from) / T > 30000) { msg('이 타임프레임으로 보기엔 기간이 너무 길어요.'); return; }
+  msg(`${tf} 데이터 받는 중…`);
+  const raw = [];
+  try {
+    let st = from;
+    for (let p = 0; p < 25 && st < to; p++) {
+      const k = await klines(tf, {startTime: st, endTime: to});
+      raw.push(...k); if (k.length < 1500) break; st = k[k.length - 1][0] + 1;
+    }
+  } catch (er) { msg('데이터를 받지 못했어요: ' + er.message); return; }
+  if (my !== selIdx || miniTf !== tf) return;
+  const c = raw.map(k => +k[4]), v = raw.map(k => +k[5]);
+  const ma = [20, 100, 200].map(n => mat === 'wma' ? wmaM(c, n) : vwmaM(c, v, n)), r = rsiM(c, 14);
+  const rows = [];
+  raw.forEach((k, j) => { if (k[0] >= H.t[s]) rows.push({t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], ma: ma.map(a => a[j]), r: r[j]}); });
+  const endT = H.t[e] + api.TF_MS[last.tf];
+  let mk = rows.length - 1; while (mk > 0 && rows[mk].t + T > endT) mk--;
+  drawMini(rows, endT, rows[mk] ? rows[mk].t : H.t[e]);
+  msg(`#${selIdx + 1}을 ${tf}로 보는 중`);
+}
+function vwmaM(c, v, n) { const o = []; let pv = 0, vv = 0; for (let i = 0; i < c.length; i++) { pv += c[i] * v[i]; vv += v[i]; if (i >= n) { pv -= c[i - n] * v[i - n]; vv -= v[i - n]; } o.push(i >= n - 1 && vv > 0 ? pv / vv : null); } return o; }
+function wmaM(c, n) { const o = [], d = n * (n + 1) / 2; for (let i = 0; i < c.length; i++) { if (i < n - 1) { o.push(null); continue; } let s = 0; for (let k = 0; k < n; k++) s += c[i - k] * (n - k); o.push(s / d); } return o; }
+function rsiM(c, n) { const o = new Array(c.length).fill(null); if (c.length <= n) return o; let g = 0, l = 0; for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; d > 0 ? g += d : l -= d; } g /= n; l /= n; o[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l); for (let i = n + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } return o; }
+function syncMiniTf() { document.querySelectorAll('#fxTfs button').forEach(b => b.classList.toggle('on', b.dataset.mtf === miniTf)); $('fxTfs').style.display = 'flex'; }
+function drawMini(rows, endT, markT) {
   $('fxMini').style.display = $('fxMiniR').style.display = 'block';
   const opt = {
     layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 11},
@@ -349,56 +392,78 @@ function select(i) {
     });
     xl(mini, miniR, () => miniR.r, () => miniR.vals); xl(miniR, mini, () => mini.c, () => mini.vals);
   }
-  const tt = k => api.t2c(H.t[k]), C = [], M = [[], [], []], RS = [];
-  for (let k = s; k <= t; k++) {
-    const fut = k > e, up = H.c[k] >= H.o[k];
+  const C = [], M = [[], [], []], RS = [];
+  const MC = ['rgba(38,198,218,.35)', 'rgba(255,255,255,.3)', 'rgba(171,71,188,.35)'];
+  const T = api.TF_MS[miniTf] || 0;
+  rows.forEach(x => {
+    const tm = api.t2c(x.t), fut = x.t + T > endT && x.t > markT, up = x.c >= x.o;
     const col = fut ? (up ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)') : (up ? '#26a69a' : '#ef5350');
-    C.push({time: tt(k), open: H.o[k], high: H.h[k], low: H.l[k], close: H.c[k], color: col, wickColor: col});
-    const MC = ['rgba(38,198,218,.35)', 'rgba(255,255,255,.3)', 'rgba(171,71,188,.35)'];
-    ma.forEach((a, j) => M[j].push(fut ? {time: tt(k), value: a[k], color: MC[j]} : {time: tt(k), value: a[k]}));
-    RS.push(fut ? {time: tt(k), value: rsi[k], color: 'rgba(179,136,255,.35)'} : {time: tt(k), value: rsi[k]});
-  }
+    C.push({time: tm, open: x.o, high: x.h, low: x.l, close: x.c, color: col, wickColor: col});
+    x.ma.forEach((a, j) => M[j].push(a == null ? {time: tm} : fut ? {time: tm, value: a, color: MC[j]} : {time: tm, value: a}));
+    RS.push(x.r == null ? {time: tm} : fut ? {time: tm, value: x.r, color: 'rgba(179,136,255,.35)'} : {time: tm, value: x.r});
+  });
   mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
-  mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.map(x => [x.time, x.value]));
-  mini.c.setMarkers([{time: tt(e), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}]);
+  mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.filter(x => x.value != null).map(x => [x.time, x.value]));
+  mini.c.setMarkers(mini.vals.has(api.t2c(markT)) ? [{time: api.t2c(markT), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}] : []);
   mini.timeScale().fitContent(); miniR.timeScale().fitContent();
 }
-
 // ---------- 메인 차트에 예상 흐름 겹쳐 보기 ----------
-api.addOverlay((cx, g) => {
-  if (api.mode !== 'live' || !last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
-  const {H, qe, hz} = last, e = last.res[selIdx].e, k = H.c[qe] / H.c[e], t0 = H.t[qe], TF = g.TF_MS[g.tf];
-  const w = Math.max(1, g.barSpacing * 0.6);
-  for (let j = 1; j <= hz; j++) {
-    const i = e + j, t = t0 + j * TF;
-    const O = g.toXY({t, p: H.o[i] * k}), C = g.toXY({t, p: H.c[i] * k}), Hh = g.toXY({t, p: H.h[i] * k}), L = g.toXY({t, p: H.l[i] * k});
+// 기준점: 구간이 최신 봉까지면 실시간 현재가·현재 봉에 맞춰 따라감, 아니면 선택 구간 끝
+function anchor(g) {
+  const {H, qe} = last, e = last.res[selIdx].e, TF = g.TF_MS[g.tf], L = g.bars[g.bars.length - 1];
+  if (L && H.t[qe] >= L.time - TF) return {t0: L.time, k: L.close / H.c[e], r0: g.rsi ? g.rsi[g.bars.length - 1] : null, live: true};
+  return {t0: H.t[qe], k: H.c[qe] / H.c[e], r0: last.rsi[qe], live: false};
+}
+const ghostOn = g => api.mode === 'live' && last && $('fxGhost').checked && last.tf === g.tf && last.res[selIdx];
+function candlesAt(cx, g, from, to, A, alpha) {
+  const {H} = last, e = last.res[selIdx].e, TF = g.TF_MS[g.tf], w = Math.max(1, g.barSpacing * 0.6);
+  for (let j = from; j <= to; j++) {
+    const i = e + j, t = A.t0 + j * TF;
+    if (i < 0 || i >= H.n) continue;
+    const O = g.toXY({t, p: H.o[i] * A.k}), C = g.toXY({t, p: H.c[i] * A.k}), Hh = g.toXY({t, p: H.h[i] * A.k}), L = g.toXY({t, p: H.l[i] * A.k});
     if (!O || !C || !Hh || !L) continue;
-    const col = H.c[i] >= H.o[i] ? 'rgba(38,166,154,.4)' : 'rgba(239,83,80,.4)';
+    const col = H.c[i] >= H.o[i] ? `rgba(38,166,154,${alpha})` : `rgba(239,83,80,${alpha})`;
     cx.strokeStyle = col; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(O.x, Hh.y); cx.lineTo(O.x, L.y); cx.stroke();
     cx.fillStyle = col; cx.fillRect(O.x - w / 2, Math.min(O.y, C.y), w, Math.max(1, Math.abs(C.y - O.y)));
   }
-  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([3, 2]); cx.beginPath();
-  for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, p: H.c[e + j] * k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
+}
+api.addOverlay((cx, g) => {
+  if (!ghostOn(g)) return;
+  const {H, hz, win} = last, e = last.res[selIdx].e, TF = g.TF_MS[g.tf], A = anchor(g);
+  // 비슷했던 구간(이전 흐름)은 흐리게, 이후 흐름은 진하게
+  candlesAt(cx, g, -(win - 1), 0, A, 0.16);
+  cx.strokeStyle = 'rgba(240,185,11,.35)'; cx.lineWidth = 1.2; cx.setLineDash([3, 2]); cx.beginPath();
+  for (let j = -(win - 1); j <= 0; j++) { const P = g.toXY({t: A.t0 + j * TF, p: H.c[e + j] * A.k}); if (P) j > -(win - 1) ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
+  cx.stroke();
+  candlesAt(cx, g, 1, hz, A, 0.4);
+  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.beginPath();
+  for (let j = 0; j <= hz; j++) { const P = g.toXY({t: A.t0 + j * TF, p: H.c[e + j] * A.k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke(); cx.setLineDash([]);
   { // 오른쪽 위 고정 배지: 지금 겹쳐 보는 결과와 점수
-    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (최근 ${r.sm.toFixed(0)} · 가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})`;
+    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (최근 ${r.sm.toFixed(0)} · 가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})${A.live ? ' · 실시간 기준' : ''}`;
     cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 16, x = g.plotW() - w - 8;
     cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(x, 8, w, 24); cx.fillStyle = '#111'; cx.fillText(t, x + 8, 25);
   }
-  const E = g.toXY({t: t0 + hz * TF, p: H.c[e + hz] * k});
-  if (E) { cx.fillStyle = '#f0b90b'; const sc = last.res[selIdx].score, t = `#${selIdx + 1} 유사도 ${sc.toFixed(0)}점`;
+  const E = g.toXY({t: A.t0 + hz * TF, p: H.c[e + hz] * A.k});
+  if (E) { const sc = last.res[selIdx].score, t = `#${selIdx + 1} 유사도 ${sc.toFixed(0)}점`;
     cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 12;
     cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(E.x + 6, E.y - 11, w, 22); cx.fillStyle = '#111'; cx.fillText(t, E.x + 12, E.y + 5); }
 });
-// RSI 칸에도 그 뒤 RSI 흐름
+// RSI 칸: 이전 흐름은 흐리게, 이후 흐름은 진하게 (RSI는 값 그대로)
 api.addRsiOverlay((cx, g) => {
-  if (api.mode !== 'live' || !last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
-  const {H, qe, hz, rsi} = last, e = last.res[selIdx].e, t0 = H.t[qe], TF = g.TF_MS[g.tf];
-  cx.strokeStyle = '#f0b90b'; cx.lineWidth = 2; cx.setLineDash([3, 2]); cx.beginPath();
-  let first = true;
-  for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, v: j ? rsi[e + j] : rsi[qe]}); if (!P) continue; first ? cx.moveTo(P.x, P.y) : cx.lineTo(P.x, P.y); first = false; }
-  cx.stroke(); cx.setLineDash([]);
-  const E = g.toXY({t: t0 + hz * TF, v: rsi[e + hz]});
+  if (!ghostOn(g)) return;
+  const {hz, win, rsi} = last, e = last.res[selIdx].e, TF = g.TF_MS[g.tf], A = anchor(g);
+  const line = (from, to, style, width, first0) => {
+    cx.strokeStyle = style; cx.lineWidth = width; cx.setLineDash([3, 2]); cx.beginPath(); let f = true;
+    for (let j = from; j <= to; j++) {
+      const v = j === 0 && first0 && A.r0 != null ? A.r0 : rsi[e + j];
+      const P = g.toXY({t: A.t0 + j * TF, v}); if (!P) continue; f ? cx.moveTo(P.x, P.y) : cx.lineTo(P.x, P.y); f = false;
+    }
+    cx.stroke(); cx.setLineDash([]);
+  };
+  line(-(win - 1), 0, 'rgba(240,185,11,.35)', 1.2, false);
+  line(0, hz, '#f0b90b', 2, true);
+  const E = g.toXY({t: A.t0 + hz * TF, v: rsi[e + hz]});
   if (E) { cx.fillStyle = '#f0b90b'; cx.font = 'bold 12px sans-serif'; cx.fillText(`#${selIdx + 1} 예상 RSI ${rsi[e + hz].toFixed(0)}`, E.x + 6, E.y + 4); }
 });
 }

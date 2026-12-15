@@ -141,7 +141,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
 {
 const SYM = 'BTCUSDT';
 const REST = 'https://fapi.binance.com';
-const WS = 'wss://fstream.binance.com/stream?streams=';
+const WS = 'wss://fstream.binance.com/market/stream?streams='; // 2026-04부터 kline·ticker는 /market 경로만 데이터가 옴
 const TFS = [['5m','5분'],['15m','15분'],['1h','1시간'],['4h','4시간'],['1d','1일']];
 const TF_MS = {'5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5};
 const MA_CFG = [[20,'#26c6da'],[100,'#ffffff'],[200,'#ab47bc']];
@@ -360,7 +360,9 @@ function connect() {
   const s = SYM.toLowerCase(), myTf = tf;
   ws = new WebSocket(`${WS}${s}@kline_${tf}/${s}@ticker`);
   ws.onopen = () => { wsRetry = 0; status('live', '실시간'); };
+  lastMsg = Date.now();
   ws.onmessage = ev => {
+    lastMsg = Date.now();
     const m = JSON.parse(ev.data);
     if (!m.data || myTf !== tf) return;
     if (m.data.e === '24hrTicker') return showTicker(m.data);
@@ -377,6 +379,9 @@ function connect() {
   };
   ws.onclose = () => { status('err', '재연결 중'); setTimeout(() => myTf === tf && connect(), Math.min(30000, 1000 * 2 ** wsRetry++)); };
 }
+// 10초 넘게 데이터가 안 오면 다시 연결
+let lastMsg = Date.now();
+setInterval(() => { if (ws && Date.now() - lastMsg > 10000) { status('err', '재연결 중'); lastMsg = Date.now(); connect(); } }, 3000);
 function status(cls, txt) { $('st').className = 'st ' + cls; $('st').querySelector('span').textContent = txt; }
 
 // ---------- 과거 구간 보기 모드 ----------
@@ -618,10 +623,10 @@ function frame() {
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
     if (temp) drawOne(temp, false);
     if (api.zone && mode === 'live') zoneBand(api.zone.a, api.zone.b);
-    overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
+    overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, rsi: ind.rsi, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
-      overlaysR.forEach(f => { try { f(cxR, {toXY: toXYR, tf, TF_MS}) } catch (e) {} }); cxR.restore(); }
+      overlaysR.forEach(f => { try { f(cxR, {toXY: toXYR, tf, TF_MS, bars, rsi: ind.rsi}) } catch (e) {} }); cxR.restore(); }
     if (ruler) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
     cx.restore();
   }
@@ -806,6 +811,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=13"></script>
+<script src="fractal.js?v=15"></script>
 </body>
 </html>
