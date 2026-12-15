@@ -32,6 +32,12 @@ css.textContent = `
 #fx .m.on{border-color:var(--acc)}
 #fx .m b{font-size:13px}
 #fx .go{margin-top:5px;background:transparent;color:var(--acc);border:1px solid var(--acc);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px;min-height:28px}
+#fx .star{float:right;background:none;border:0;color:var(--mute);font-size:20px;line-height:1;cursor:pointer;padding:0 0 0 8px;min-height:24px}
+#fx .star.on{color:var(--acc)}
+#fx .fav h4{margin:14px 0 6px;font-size:14px}
+#fx .fi{border:1px solid var(--line);border-radius:6px;padding:6px 9px;margin-bottom:5px;font-size:12px;line-height:1.5;cursor:pointer}
+#fx .fi:hover{background:var(--hov)}
+#fx .fi b{font-size:13px}
 #fx .go:hover{background:rgba(240,185,11,.12)}
 #fx .up{color:var(--up)}#fx .dn{color:var(--dn)}
 #fx .tfb{background:transparent;border:1px solid transparent;color:var(--mute);border-radius:4px;padding:3px 8px;cursor:pointer;font-size:12px;min-height:28px}
@@ -53,6 +59,7 @@ api.panel.innerHTML = `<div id="fx">
   <div id="fxTfs" class="row" style="display:none;margin:8px 0 0;gap:2px">${[["5m","5분"],["15m","15분"],["1h","1시간"],["4h","4시간"],["1d","1일"]].map(([v,l]) => `<button class="tfb" data-mtf="${v}">${l}</button>`).join("")}</div>
   <div id="fxMini"></div><div id="fxMiniR"></div>
   <div id="fxList" style="margin-top:8px"></div>
+  <div id="fxFav"></div>
 </div>`;
 const openPanel = () => api.openPanel();
 $('fxPick').addEventListener('click', () => { if (api.mode !== 'live') api.showLive(); api.startZone(); msg('차트에서 비교할 구간을 드래그하세요 (또는 시작·끝 두 번 클릭).'); });
@@ -287,15 +294,72 @@ function render() {
   $('fxSum').innerHTML = `<div class="sum">이후 ${hz}봉 (${hrs >= 48 ? (hrs / 24).toFixed(1) + '일' : hrs.toFixed(hrs < 10 ? 1 : 0) + '시간'}) 동안 상위 ${n}개 평균<br>
     최대 상승 <b class="up">${pct(avg('up'))}</b> · 최대 하락 <b class="dn">${pct(avg('dn'))}</b><br>
     마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
-  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
     <span style="color:var(--mute)">최근 흐름 ${r.sm.toFixed(0)} · 가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
     최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}<br><button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
 }
 $('fxTfs').addEventListener('click', e => { const b = e.target.closest('[data-mtf]'); if (b) miniSwitch(b.dataset.mtf); });
 $('fxList').addEventListener('click', e => {
+  const st = e.target.closest('[data-star]'); if (st) { toggleFav(+st.dataset.star); return; }
   const g = e.target.closest('[data-go]'); if (g) { select(+g.dataset.go); goTo(+g.dataset.go); return; }
   const m = e.target.closest('.m'); if (m) select(+m.dataset.i);
 });
+// ---------- 즐겨찾기 (이 브라우저에 저장) ----------
+const FKEY = 'btc_fx_favs';
+const favs = () => { try { return JSON.parse(localStorage.getItem(FKEY) || '[]'); } catch (e) { return []; } };
+const setFavs = a => { try { localStorage.setItem(FKEY, JSON.stringify(a)); } catch (e) { msg('브라우저 저장소에 저장하지 못했어요.'); } };
+const TFL = {'5m': '5분', '15m': '15분', '1h': '1시간', '4h': '4시간', '1d': '1일'};
+function favKey(i) { if (!last || !last.res[i]) return null; return `${last.tf}|${last.H.t[last.qs]}|${last.H.t[last.qe]}|${last.H.t[last.res[i].e]}`; }
+function toggleFav(i) {
+  const k = favKey(i); if (!k) return;
+  let a = favs();
+  if (a.some(f => f.key === k)) a = a.filter(f => f.key !== k);
+  else {
+    const {H, qs, qe, hz, tf, mat, res} = last;
+    a.unshift({key: k, saved: Date.now(), tf, mat, qa: H.t[qs], qb: H.t[qe], hz, sel: i,
+      res: res.map(r => ({te: H.t[r.e], d: r.d, score: r.score, sp: r.sp, sr: r.sr, sg: r.sg, sm: r.sm, up: r.up, dn: r.dn, end: r.end, first: r.first, brk: r.brk}))});
+  }
+  setFavs(a); render(); select(selIdx); renderFavs();
+}
+function renderFavs() {
+  const a = favs();
+  $('fxFav').innerHTML = a.length ? `<div class="fav"><h4>★ 즐겨찾기 (${a.length})</h4>` + a.map((f, j) => {
+    const r = f.res[f.sel];
+    return `<div class="fi" data-fav="${j}"><button class="star on" data-unfav="${j}" title="즐겨찾기 해제">★</button>
+      <b>${esc(fdt(r.te))}</b> · <span style="color:var(--acc)">유사도 ${r.score.toFixed(0)}점</span> · ${TFL[f.tf] || esc(f.tf)}<br>
+      <span style="color:var(--mute)">비교 구간 ${esc(fdt(f.qa))} ~ ${esc(fdt(f.qb))}</span><br>
+      이후 ${f.hz}봉: 최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span></div>`;
+  }).join('') + '</div>' : '';
+}
+$('fxFav').addEventListener('click', e => {
+  const u = e.target.closest('[data-unfav]');
+  if (u) { const a = favs(); a.splice(+u.dataset.unfav, 1); setFavs(a); renderFavs(); if (last) { render(); select(selIdx); } return; }
+  const f = e.target.closest('[data-fav]'); if (f) openFav(favs()[+f.dataset.fav]);
+});
+// 즐겨찾기 열기: 그때 비교 구간·결과를 그대로 다시 띄움
+async function openFav(f) {
+  if (!f) return;
+  if (api.mode !== 'live') api.showLive();
+  const my = ++runId;
+  if (api.timeframe !== f.tf) {
+    document.querySelector(`#tfs [data-tf="${f.tf}"]`)?.click();
+    for (let k = 0; k < 60 && (api.timeframe !== f.tf || !api.getBars().length); k++) await new Promise(r => setTimeout(r, 250));
+  }
+  msg('즐겨찾기 불러오는 중…'); prog(0);
+  let H; try { H = await history(f.tf); } catch (e) { prog(null); msg('데이터를 받지 못했어요: ' + e.message); return; }
+  if (my !== runId) return;
+  const idx = t => { let lo = 0, hi = H.n - 1; while (lo < hi) { const m = (lo + hi) >> 1; H.t[m] < t ? lo = m + 1 : hi = m; } return lo; };
+  const qs = idx(f.qa), qe = idx(f.qb), c = Array.from(H.c), v = Array.from(H.v);
+  const ma = [20, 100, 200].map(n => f.mat === 'wma' ? wmaM(c, n) : vwmaM(c, v, n)), rsi = rsiM(c, 14);
+  const res = f.res.map(r => ({...r, e: idx(r.te)})).filter(r => r.e + f.hz < H.n);
+  api.zone = {a: f.qa, b: f.qb}; api.refreshZone && api.refreshZone();
+  last = {H, qs, qe, win: qe - qs + 1, hz: f.hz, tf: f.tf, res, ma, rsi, mat: f.mat};
+  $('fxHz').value = f.hz; prog(null);
+  msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)}`);
+  render(); select(Math.min(f.sel, res.length - 1));
+}
+renderFavs();
+
 // 그 때로 이동: 왼쪽 큰 차트에 그 시기를 띄움 (비슷한 구간 노랑, 이후 흐름 파랑)
 let view = null;
 function goTo(i) {
