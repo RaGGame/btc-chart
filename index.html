@@ -297,6 +297,8 @@ const idxOfTime = t => { // 이진 탐색
 let xSync = false, ghostX = null;
 const onMove = (other, otherSeries, val) => p => {
   if (xSync || $('draw').classList.contains('act')) return; // 그리기 도구 중엔 toolCross가 처리
+  // 실시간 봉이 갱신되면 라이브러리가 십자선 이벤트를 다시 보내므로, 마우스가 올라가 있는 칸의 이벤트만 따름
+  if (hoverPane !== (other === main ? 'rsi' : 'main')) return;
   xSync = true;
   try {
     // 마지막 봉 오른쪽(예상 흐름 영역)은 봉이 없어서 반대쪽 칸에 세로선을 직접 그림
@@ -309,6 +311,15 @@ const onMove = (other, otherSeries, val) => p => {
   } catch (e) { try { other.clearCrosshairPosition(); } catch (_) {} }
   finally { xSync = false; }
 };
+let hoverPane = null;
+[['main', () => rsiChart], ['rsi', () => main]].forEach(([id, other]) => {
+  $(id).addEventListener('pointerenter', () => { hoverPane = id; });
+  $(id).addEventListener('pointerleave', () => {
+    if (hoverPane !== id) return;
+    hoverPane = null; ghostX = null; hoverIdx = null;
+    xSync = true; try { other().clearCrosshairPosition(); legend(); } catch (e) {} finally { xSync = false; }
+  });
+});
 main.subscribeCrosshairMove(onMove(rsiChart, () => rsiS, i => ind.rsi[i]));
 rsiChart.subscribeCrosshairMove(onMove(main, prim, i => bars[i].close));
 
@@ -636,8 +647,19 @@ function hiLo() { // 화면에 보이는 구간의 고점·저점
     cx.fillStyle = '#2a2f3a'; cx.fillRect(x, y - 9, w, 18); cx.fillStyle = '#e6e8ee'; cx.fillText(txt, x + 5, y + 4);
   });
 }
-function countdownTag() { // 가격 축의 현재가 아래 남은 시간
-  const b = bars[bars.length - 1], y = yOf(b.close); if (y == null) return;
+function countdownTag() { // 가격 축의 현재가 아래 남은 시간 (현재가가 화면 밖이면 축 위/아래 끝에 붙여서 표시)
+  const b = live[live.length - 1]; if (!b) return;
+  let y = yOf(b.close); if (y == null) return;
+  const paneH = cv.clientHeight - main.timeScale().height(), top = 10, bot = paneH - 28;
+  const vr = main.timeScale().getVisibleLogicalRange();
+  const out = mode !== 'live' || y < top || y > bot || (vr && vr.to < live.length - 1); // 마지막 봉이 화면 밖이면 라이브러리가 현재가 라벨을 안 그림
+  if (y < top) y = top; else if (y > bot) y = bot;
+  if (out) { // 라이브러리 라벨이 안 보이는 경우 직접 가격 라벨
+    const x = plotW() + 1, w = main.priceScale('right').width() - 2;
+    cx.fillStyle = b.close >= b.open ? '#26a69a' : '#ef5350'; cx.fillRect(x, y - 9, w, 19);
+    cx.fillStyle = '#fff'; cx.font = FONT; cx.textAlign = 'center'; cx.textBaseline = 'alphabetic';
+    cx.fillText(fmt(b.close), x + w / 2, y + 5); cx.textAlign = 'left';
+  }
   const t = $('cd').textContent, x = plotW() + 1, w = main.priceScale('right').width() - 2;
   cx.fillStyle = b.close >= b.open ? '#1b6e66' : '#9c3532'; cx.fillRect(x, y + 10, w, 17);
   cx.fillStyle = '#fff'; cx.font = FONT; cx.textAlign = 'center'; cx.fillText(t, x + w / 2, y + 23); cx.textAlign = 'left';
@@ -645,7 +667,7 @@ function countdownTag() { // 가격 축의 현재가 아래 남은 시간
 function frame() {
   cx.clearRect(0, 0, cv.width, cv.height);
   if (bars.length) {
-    if (mode === 'live') countdownTag();
+    countdownTag();
     cx.save(); cx.beginPath(); cx.rect(0, 0, plotW(), cv.height); cx.clip();
     if (cfg.hl) hiLo();
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
