@@ -37,6 +37,12 @@ main{flex:1;display:flex;min-height:0}
 .tools button:hover{color:var(--ink);background:var(--hov)}
 .tools button.on{color:var(--acc);background:var(--hov)}
 .tools svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools #styleBtn{color:var(--sc,#f0b90b)}
+#stylePop{position:fixed;z-index:40;display:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);width:176px;font-size:12px;color:var(--mute)}
+#stylePop .row{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
+#stylePop button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:4px;cursor:pointer;min-width:32px;height:26px;padding:0 6px}
+#stylePop button.sw{width:32px;min-width:0;padding:0}
+#stylePop button.on{outline:2px solid var(--acc);outline-offset:1px}
 .tools hr{border:0;border-top:1px solid var(--line);margin:3px 0;width:30px}
 .charts{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
 #main{flex:3;min-height:0;position:relative}
@@ -109,6 +115,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-tog="magnet" title="자석 (시가·고가·저가·종가에 붙음)"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4z"/><path d="M6 8h4M14 8h4"/></svg></button>
     <button data-tog="keep" title="그리기 모드 유지"><svg viewBox="0 0 24 24"><path d="M15 4l5 5L9 20H4v-5z"/><path d="M3 21h18"/></svg></button>
     <button data-tog="lock" title="모든 그림 잠금"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></button>
+    <button data-act="style" id="styleBtn" title="선 색·두께·모양"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle id="styleDot" cx="12" cy="12" r="5" style="fill:currentColor;stroke:none"/></svg></button>
     <button data-tog="hide" title="모든 그림 숨기기"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></button>
     <hr>
     <button data-act="undo" title="되돌리기 (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
@@ -117,7 +124,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-act="clear" title="그림 전체 삭제"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </div>
   <div class="charts">
-    <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><textarea id="txtIn" rows="1" placeholder="Enter 저장 · Shift+Enter 줄바꿈"></textarea></div>
+    <div id="stylePop"></div><div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><textarea id="txtIn" rows="1" placeholder="Enter 저장 · Shift+Enter 줄바꿈"></textarea></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div><canvas id="drawR"></canvas></div>
   </div>
   <aside id="side" class="open"><div id="fractalOut"></div></aside>
@@ -560,6 +567,11 @@ const toXYR = q => { // q: {t: ms, v: RSI}
   return x == null || y == null ? null : {x, y};
 };
 
+// 선 색·두께·모양: 새로 그리는 것에 적용, 선택된 그림이 있으면 그 그림도 바꿈
+const DASH = {dash: [8, 5], dot: [2, 4]};
+const PAL = ['#f0b90b', '#ffffff', '#42a5f5', '#26a69a', '#ef5350', '#ab47bc', '#ff9800', '#9e9e9e'];
+const dstyle = Object.assign({c: null, w: null, ls: null}, store.get('dstyle', {}));
+document.documentElement.style.setProperty('--sc', dstyle.c || '#f0b90b');
 const COL = {line: '#f0b90b', ray: '#f0b90b', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', range: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
 const FONT = '12px "Segoe UI","Malgun Gothic",sans-serif';
 function dot(P, c) { cx.fillStyle = c; cx.beginPath(); cx.arc(P.x, P.y, 3.5, 0, 7); cx.fill(); }
@@ -590,8 +602,8 @@ function rangeInfo(a, b, A, B) {
     [`${dp >= 0 ? '+' : ''}${fmt(dp)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`, `${n}봉 · ${durTxt(b.t - a.t)}`], col + '.92)');
 }
 function drawOne(d, hi) {
-  const c = COL[d.type], w = hi ? 3 : 2;
-  cx.strokeStyle = c; cx.lineWidth = w; cx.setLineDash([]);
+  const c = d.c || COL[d.type], w = (d.w || 2) + (hi ? 1 : 0), dash = DASH[d.ls] || [];
+  cx.strokeStyle = c; cx.lineWidth = w; cx.setLineDash(dash);
   if (d.type === 'line' || d.type === 'ray') {
     const A = toXY(d.a), B = toXY(d.b); if (!A || !B) return;
     const E = d.type === 'ray' ? rayEnd(A, B) : B;
@@ -600,7 +612,7 @@ function drawOne(d, hi) {
   } else if (d.type === 'hline' || d.type === 'hray') {
     const y = yOf(d.p); if (y == null) return;
     const x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0;
-    cx.lineWidth = hi ? 2.5 : 1.5; cx.setLineDash(d.type === 'hline' ? [6, 4] : []);
+    cx.lineWidth = (d.w || 1.5) + (hi ? 1 : 0); cx.setLineDash(d.ls ? dash : d.type === 'hline' ? [6, 4] : []);
     cx.beginPath(); cx.moveTo(x0, y); cx.lineTo(plotW(), y); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = c; cx.font = FONT; cx.fillText(fmt(d.p), plotW() - 72, y - 5);
     if (d.type === 'hray') dot({x: x0, y}, c);
@@ -764,6 +776,7 @@ function finish(d) {
     zoneHooks.forEach(f => { try { f(api.zone) } catch (e) { console.error(e) } });
     return;
   }
+  if (dstyle.c) d.c = dstyle.c; if (dstyle.w) d.w = dstyle.w; if (dstyle.ls) d.ls = dstyle.ls;
   d.id = Date.now(); drawings.push(d); save(); temp = null; sel = d.id;
   if (!tog.keep) setTool('cursor');
 }
@@ -911,6 +924,10 @@ addEventListener('pointerup', () => { if (drag) { drag = null; save(); $('main')
 // 우클릭: 그리던 것 취소하고 기본 커서로
 $('main').addEventListener('contextmenu', e => {
   e.preventDefault();
+  if (tool === 'cursor' && !tog.lock) { // 그린 것 위에서 우클릭하면 그 그림만 색·두께·모양 설정
+    const L = local(e), d = hit(L);
+    if (d) { sel = d.id; openStylePop(e.clientX, e.clientY); return; }
+  }
   temp = null; measuring = false; if (tool !== 'cursor') { ruler = null; setTool('cursor'); }
 }, true);
 $('main').addEventListener('pointermove', e => { if (measuring && ruler) { const L = local(e); const p = toPt(L.x, L.y, true); if (p) ruler.b = p; } });
@@ -920,6 +937,7 @@ $('tools').addEventListener('click', e => {
   if (b.dataset.tool === 'zone' && (tool === 'zone' || api.zone)) { fractalOff(); return; }
   if (b.dataset.tool) setTool(b.dataset.tool);
   if (b.dataset.tog) { tog[b.dataset.tog] = !tog[b.dataset.tog]; store.set('tog', tog); syncTog(); }
+  if (b.dataset.act === 'style') { openStylePop(); return; }
   if (b.dataset.act === 'undo') undoRedo(-1);
   if (b.dataset.act === 'redo') undoRedo(1);
   if (b.dataset.act === 'del') delSel();
@@ -934,6 +952,31 @@ function fractalOff() {
 }
 function syncZoneBtn() { const z = document.querySelector('#tools [data-tool=zone]'); if (z) z.classList.toggle('on', tool === 'zone' || !!api.zone); }
 function syncTog() { document.querySelectorAll('#tools [data-tog]').forEach(b => b.classList.toggle('on', !!tog[b.dataset.tog])); }
+function renderStylePop() {
+  const d = drawings.find(x => x.id === sel), cur = d ? {c: d.c || COL[d.type], w: d.w || 2, ls: d.ls || 'solid'} : {c: dstyle.c, w: dstyle.w || 2, ls: dstyle.ls || 'solid'};
+  $('stylePop').innerHTML = `<div style="color:var(--ink)">${d ? '이 그림만 바꾸기' : '새로 그릴 그림 기본값'}</div>
+    <div>색</div><div class="row">${PAL.map(c => `<button class="sw${cur.c === c ? ' on' : ''}" data-sc="${c}" style="background:${c}" title="${c}"></button>`).join('')}<button data-sc="" class="${cur.c ? '' : 'on'}" title="도구 기본색">기본</button></div>
+    <div>두께</div><div class="row">${[1, 2, 3, 4].map(w => `<button data-sw="${w}" class="${cur.w === w ? 'on' : ''}">${w}</button>`).join('')}</div>
+    <div>모양</div><div class="row">${[['solid', '실선'], ['dash', '점선'], ['dot', '촘촘']].map(([k, l]) => `<button data-ss="${k}" class="${cur.ls === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  document.documentElement.style.setProperty('--sc', dstyle.c || '#f0b90b');
+}
+function openStylePop(mx, my) {
+  const p = $('stylePop'); if (mx == null && p.style.display === 'block') { p.style.display = 'none'; return; }
+  const r = $('styleBtn').getBoundingClientRect();
+  renderStylePop(); p.style.display = 'block';
+  const x = mx != null ? mx + 4 : r.right + 6, y = my != null ? my : r.top;
+  p.style.left = Math.min(x, innerWidth - p.offsetWidth - 8) + 'px'; p.style.top = Math.min(y, innerHeight - p.offsetHeight - 8) + 'px';
+}
+$('stylePop').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const k = b.dataset.sc != null ? 'c' : b.dataset.sw ? 'w' : b.dataset.ss ? 'ls' : null; if (!k) return;
+  const v = k === 'c' ? (b.dataset.sc || null) : k === 'w' ? +b.dataset.sw : (b.dataset.ss === 'solid' ? null : b.dataset.ss);
+  const d = drawings.find(x => x.id === sel);
+  if (d) { if (!tog.lock) { if (v == null) delete d[k]; else d[k] = v; save(); } } // 선택한 그림만 바꿈
+  else { dstyle[k] = v; store.set('dstyle', dstyle); } // 선택 없으면 새로 그릴 그림 기본값
+  renderStylePop();
+});
+addEventListener('pointerdown', e => { if (!e.target.closest('#stylePop') && !e.target.closest('#styleBtn')) $('stylePop').style.display = 'none'; }, true);
 function delSel() { if (sel == null || tog.lock) return; drawings = drawings.filter(d => d.id !== sel); sel = null; save(); }
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
