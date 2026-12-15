@@ -316,6 +316,15 @@ function select(i) {
     let sy = false;
     const lk = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (sy || !r) return; sy = true; b.timeScale().setVisibleLogicalRange(r); sy = false; });
     lk(mini, miniR); lk(miniR, mini);
+    // 십자선 연동
+    let xs = false;
+    const xl = (src, dst, dstSeries, vals) => src.subscribeCrosshairMove(p => {
+      if (xs) return; xs = true;
+      const v = p && p.time != null ? vals().get(p.time) : null;
+      if (v == null) dst.clearCrosshairPosition(); else dst.setCrosshairPosition(v, p.time, dstSeries());
+      xs = false;
+    });
+    xl(mini, miniR, () => miniR.r, () => miniR.vals); xl(miniR, mini, () => mini.c, () => mini.vals);
   }
   const tt = k => api.t2c(H.t[k]), C = [], M = [[], [], []], RS = [];
   for (let k = s; k <= t; k++) {
@@ -326,6 +335,7 @@ function select(i) {
     RS.push({time: tt(k), value: rsi[k]});
   }
   mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
+  mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.map(x => [x.time, x.value]));
   mini.c.setMarkers([{time: tt(e), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}]);
   mini.timeScale().fitContent(); miniR.timeScale().fitContent();
 }
