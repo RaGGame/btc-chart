@@ -112,6 +112,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-tog="hide" title="모든 그림 숨기기"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></button>
     <hr>
     <button data-act="undo" title="되돌리기 (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button data-act="redo" title="다시 실행 (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
     <button data-act="del" title="선택한 그림 삭제 (Delete)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <button data-act="clear" title="그림 전체 삭제"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </div>
@@ -477,7 +478,22 @@ const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 let tool = 'cursor', drawings = store.get('drawings', []), temp = null, ruler = null, measuring = false, sel = null, down = false;
 const tog = Object.assign({magnet: false, keep: false, lock: false, hide: false}, store.get('tog', {}));
 drawings.forEach((d, i) => d.id = d.id || Date.now() + i);
-const save = () => store.set('drawings', drawings);
+// 되돌리기(Ctrl+Z)·다시 실행(Ctrl+Y): 바뀔 때마다 상태를 쌓아 둠
+const undoH = [JSON.stringify(drawings)]; let undoP = 0;
+const save = () => {
+  store.set('drawings', drawings);
+  const j = JSON.stringify(drawings);
+  if (j === undoH[undoP]) return;
+  undoH.splice(undoP + 1); undoH.push(j);
+  if (undoH.length > 200) undoH.shift();
+  undoP = undoH.length - 1;
+};
+function undoRedo(step) {
+  const p = undoP + step; if (p < 0 || p >= undoH.length) return;
+  undoP = p; drawings = JSON.parse(undoH[p]); temp = null; drag = null;
+  if (!drawings.some(d => d.id === sel)) sel = null;
+  store.set('drawings', drawings);
+}
 const plotW = () => main.timeScale().width();
 // 화면 좌표 <-> (시간 ms, 가격). 시간으로 저장해서 타임프레임을 바꿔도 같은 자리에 남음
 function toPt(x, y, snap) {
@@ -844,7 +860,8 @@ $('tools').addEventListener('click', e => {
   if (b.dataset.tool === 'zone' && (tool === 'zone' || api.zone)) { fractalOff(); return; }
   if (b.dataset.tool) setTool(b.dataset.tool);
   if (b.dataset.tog) { tog[b.dataset.tog] = !tog[b.dataset.tog]; store.set('tog', tog); syncTog(); }
-  if (b.dataset.act === 'undo') { drawings.pop(); save(); }
+  if (b.dataset.act === 'undo') undoRedo(-1);
+  if (b.dataset.act === 'redo') undoRedo(1);
   if (b.dataset.act === 'del') delSel();
   if (b.dataset.act === 'clear' && drawings.length) { drawings = []; sel = null; ruler = null; save(); }
 });
@@ -862,7 +879,11 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (e.key === 'Escape') { setTool('cursor'); ruler = null; measuring = false; sel = null; }
   if (e.key === 'Delete' || e.key === 'Backspace') delSel();
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { drawings.pop(); save(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : e.key.toLowerCase(); // 한글 입력 상태에서도 동작
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoRedo(-1); }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); undoRedo(1); }
+  }
   if (e.altKey && e.key.toLowerCase() === 'h') { e.preventDefault(); setTool('hline'); }
   if (e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setTool('hray'); }
 });
