@@ -333,7 +333,7 @@ function select(i) {
     miniR = LightweightCharts.createChart($('fxMiniR'), {...opt, localization: {priceFormatter: p => p.toFixed(0)}, timeScale: {visible: false}});
     mini.c = mini.addCandlestickSeries({borderVisible: false});
     mini.m = ['#26c6da', '#ffffff', '#ab47bc'].map((c, k) => mini.addLineSeries({color: c, lineWidth: k ? 2 : 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
-    miniR.r = miniR.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false});
+    miniR.r = miniR.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 2});
     [70, 30].forEach(p => miniR.r.createPriceLine({price: p, color: '#787b86', lineWidth: 1, lineStyle: 2, axisLabelVisible: false}));
     miniR.r.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 100}})});
     let sy = false;

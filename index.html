@@ -176,12 +176,12 @@ const base = {
 const main = LightweightCharts.createChart($('main'), base);
 const rsiChart = LightweightCharts.createChart($('rsi'), {...base, localization: {priceFormatter: p => p.toFixed(2)}});
 const candle = main.addCandlestickSeries({upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'});
-const lineMain = main.addLineSeries({color: '#e6e8ee', lineWidth: 2, visible: false});
+const lineMain = main.addLineSeries({color: '#e6e8ee', lineWidth: 2, visible: false, crosshairMarkerRadius: 2});
 const volume = main.addHistogramSeries({priceScaleId: 'vol', priceFormat: {type: 'volume'}, lastValueVisible: false, priceLineVisible: false});
 main.priceScale('vol').applyOptions({scaleMargins: {top: 0.82, bottom: 0}});
 main.priceScale('right').applyOptions({scaleMargins: {top: 0.06, bottom: 0.2}});
 const maSeries = MA_CFG.map(([n, c]) => main.addLineSeries({color: c, lineWidth: n === 20 ? 1 : 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
-const rsiS = rsiChart.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false});
+const rsiS = rsiChart.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false, crosshairMarkerRadius: 2});
 [[RSI_HI, 2, true], [50, 3, false], [RSI_LO, 2, true]].forEach(([p, s, a]) => rsiS.createPriceLine({price: p, color: p === 50 ? '#4a4e59' : '#787b86', lineWidth: 1, lineStyle: s, axisLabelVisible: a, title: ''}));
 rsiS.priceScale().applyOptions({scaleMargins: {top: 0.08, bottom: 0.08}});
 rsiS.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 100}})});
@@ -806,6 +806,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=11"></script>
+<script src="fractal.js?v=12"></script>
 </body>
 </html>
