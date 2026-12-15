@@ -55,7 +55,7 @@ aside{width:360px;border-left:1px solid var(--line);background:var(--panel);padd
 aside.open{display:block}
 aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;margin:0 0 8px}
 @media(max-width:1500px){.stat.v24{display:none}}
-@media(max-width:700px){aside{position:absolute;right:0;top:0;bottom:0;z-index:20}.stat{display:none}}
+@media(max-width:700px){main{flex-direction:column}aside{width:auto;height:45%;border-left:0;border-top:1px solid var(--line)}.tools{display:none}.stat{display:none}}
 </style>
 </head>
 <body>
@@ -89,7 +89,6 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
   <div class="stat">24h 저가<b id="lo">—</b></div>
   <div class="stat v24">24h 거래량<b id="vol">—</b></div>
   <div class="right stat">봉 마감까지<b id="cd">—</b></div>
-  <button class="btn" id="fbtn">유사 프랙탈</button>
   <div class="st" id="st"><i></i><span>연결 중</span></div>
 </header>
 <main>
@@ -120,7 +119,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div><canvas id="drawR"></canvas></div>
   </div>
-  <aside id="side"><div id="fractalOut"></div></aside>
+  <aside id="side" class="open"><div id="fractalOut"></div></aside>
 </main>
 <footer>
   <div class="grp" id="ranges"></div>
@@ -424,7 +423,7 @@ $('indMenu').addEventListener('change', e => {
   if (e.target.name === 'mat') cfg.mat = e.target.value; else cfg[e.target.dataset.ind] = e.target.checked;
   syncMenus(); applyInd();
 });
-$('fbtn').addEventListener('click', () => $('side').classList.toggle('open'));
+
 
 // ---------- footer ----------
 const RANGES = [['1D', 864e5], ['5D', 5 * 864e5], ['1M', 30 * 864e5], ['3M', 91 * 864e5], ['1Y', 365 * 864e5], ['전체', Infinity]];
@@ -791,7 +790,7 @@ function fractalOff() {
   setTool('cursor'); api.zone = null; temp = null;
   if (mode !== 'live') setMode('live');
   offHooks.forEach(f => { try { f() } catch (e) {} });
-  $('side').classList.remove('open'); syncZoneBtn();
+  syncZoneBtn();
 }
 function syncZoneBtn() { const z = document.querySelector('#tools [data-tool=zone]'); if (z) z.classList.toggle('on', tool === 'zone' || !!api.zone); }
 function syncTog() { document.querySelectorAll('#tools [data-tog]').forEach(b => b.classList.toggle('on', !!tog[b.dataset.tog])); }
@@ -839,6 +838,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=20"></script>
+<script src="fractal.js?v=21"></script>
 </body>
 </html>
