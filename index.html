@@ -104,7 +104,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-tool="range" title="가격 범위"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/><path d="M12 8v8M9 11l3-3 3 3"/></svg></button>
     <button data-tool="brush" title="브러시"><svg viewBox="0 0 24 24"><path d="M3 17c3-6 5 2 8-3s4-8 6-6 1 6 4 5"/></svg></button>
     <button data-tool="text" title="텍스트"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v15"/></svg></button>
-    <button data-tool="ruler" title="자 (측정) · Shift+클릭"><svg viewBox="0 0 24 24"><path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/></svg></button>
+    <button data-tool="ruler" title="자 (측정): 클릭으로 시작점, 한 번 더 클릭으로 끝점 · Shift+클릭도 가능"><svg viewBox="0 0 24 24"><path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/></svg></button>
     <hr>
     <button data-tog="magnet" title="자석 (시가·고가·저가·종가에 붙음)"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4z"/><path d="M6 8h4M14 8h4"/></svg></button>
     <button data-tog="keep" title="그리기 모드 유지"><svg viewBox="0 0 24 24"><path d="M15 4l5 5L9 20H4v-5z"/><path d="M3 21h18"/></svg></button>
@@ -703,7 +703,7 @@ function hit(P) {
 
 function setTool(t) {
   tool = t; temp = null;
-  if (t !== 'ruler') ruler = null;
+  ruler = null;
   cv.classList.toggle('act', t !== 'cursor');
   if (t === 'cursor' && ghostX && ghostX.pane === 'both') ghostX = null;
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
@@ -729,7 +729,10 @@ cv.addEventListener('pointerdown', e => {
   if (tool === 'hline') finish({type: 'hline', p: p.p});
   else if (tool === 'hray') finish({type: 'hray', t: p.t, p: p.p});
   else if (tool === 'brush') temp = {type: 'brush', pts: [posOf(e, false)]};
-  else if (tool === 'ruler') ruler = {a: p, b: p};
+  else if (tool === 'ruler') { // 자: 첫 클릭 = 시작 꼭짓점, 두 번째 클릭 = 끝 꼭짓점
+    if (!ruler) ruler = {a: p, b: p};
+    else { ruler.b = p; const r = ruler; setTool('cursor'); ruler = r; }
+  }
   else if (tool === 'text') {
     const L = local(e), inp = $('txtIn');
     inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
@@ -769,13 +772,16 @@ cv.addEventListener('pointermove', e => {
   toolCross(e);
   const p = posOf(e, tool !== 'brush'); if (!p) return;
   if (tool === 'brush' && down && temp) temp.pts.push(p);
-  else if (tool === 'ruler' && down && ruler) ruler.b = p;
+  else if (tool === 'ruler' && ruler) ruler.b = p;
   else if (temp && temp.b) temp.b = p;
 });
 cv.addEventListener('pointerup', () => {
   down = false;
   if (tool === 'brush' && temp) { if (temp.pts.length > 1) finish(temp); else temp = null; }
-  else if (tool === 'ruler') { const r = ruler; setTool('cursor'); ruler = r; }
+  else if (tool === 'ruler' && ruler) { // 끌어서 그린 경우엔 바로 확정
+    const A = toXY(ruler.a), B = toXY(ruler.b);
+    if (A && B && Math.hypot(A.x - B.x, A.y - B.y) > 8) { const r = ruler; setTool('cursor'); ruler = r; }
+  }
   else if (temp && temp.b) {
     const A = toXY(temp.a), B = toXY(temp.b); // 드래그로 그린 경우 바로 확정
     if (A && B && Math.hypot(A.x - B.x, A.y - B.y) > 8) finish(temp);
