@@ -509,7 +509,7 @@ function undoRedo(step) {
 const plotW = () => main.timeScale().width();
 // 화면 좌표 <-> (시간 ms, 가격). 시간으로 저장해서 타임프레임을 바꿔도 같은 자리에 남음
 function toPt(x, y, snap) {
-  const l = main.timeScale().coordinateToLogical(x), p = prim().coordinateToPrice(y);
+  const l = x2l(main.timeScale(), x), p = prim().coordinateToPrice(y);
   if (l == null || p == null || !bars.length) return null;
   let q = {t: bars[0].time + l * TF_MS[tf], p};
   if (snap && tog.magnet) {
@@ -527,6 +527,12 @@ function l2x(ts, l) {
   if (x0 == null || !f) return x0;
   const x1 = ts.logicalToCoordinate(i + 1);
   return x1 == null ? x0 : x0 + (x1 - x0) * f;
+}
+// 반대로 화면 x -> 소수 논리 위치 (라이브러리는 정수로 반올림해서 브러시가 계단처럼 됨)
+function x2l(ts, x) {
+  const i = ts.coordinateToLogical(x); if (i == null) return null;
+  const xi = ts.logicalToCoordinate(Math.round(i)), sp = ts.options().barSpacing;
+  return xi == null || !sp ? i : Math.round(i) + (x - xi) / sp;
 }
 function toXY(q) {
   if (!bars.length) return null;
@@ -617,7 +623,9 @@ function drawOne(d, hi) {
   } else if (d.type === 'brush') {
     const P = d.pts.map(toXY).filter(Boolean); if (P.length < 2) return;
     cx.lineJoin = cx.lineCap = 'round';
-    cx.beginPath(); P.forEach((q, i) => i ? cx.lineTo(q.x, q.y) : cx.moveTo(q.x, q.y)); cx.stroke();
+    cx.beginPath(); cx.moveTo(P[0].x, P[0].y); // 점 사이를 곡선으로 이어 부드럽게
+    for (let i = 1; i < P.length - 1; i++) cx.quadraticCurveTo(P[i].x, P[i].y, (P[i].x + P[i + 1].x) / 2, (P[i].y + P[i + 1].y) / 2);
+    cx.lineTo(P[P.length - 1].x, P[P.length - 1].y); cx.stroke();
   } else if (d.type === 'zone') {
     zoneBand(d.a.t, d.b.t);
   } else if (d.type === 'text') {
