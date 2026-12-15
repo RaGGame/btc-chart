@@ -759,6 +759,7 @@ function hit(P) {
     if (d.type === 'line' || d.type === 'ray') { const A = toXY(d.a), B = toXY(d.b); if (A && B) dist = segDist(P, A, d.type === 'ray' ? rayEnd(A, B) : B); }
     else if (d.type === 'hline' || d.type === 'hray') { const y = yOf(d.p), x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0; if (y != null && P.x >= x0 - 4) dist = Math.abs(P.y - y); }
     else if (d.type === 'fib') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) - 4) dist = Math.min(...FIB.map(f => Math.abs(P.y - (yOf(d.b.p - (d.b.p - d.a.p) * f) ?? -1e9)))); }
+    else if (d.type === 'rect' && rectEdge(d, P)) dist = 0;
     else if (d.type === 'range' || d.type === 'rect') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) && P.x <= Math.max(A.x, B.x) && P.y >= Math.min(A.y, B.y) && P.y <= Math.max(A.y, B.y)) dist = 0; }
     else if (d.type === 'brush') { const Q = d.pts.map(toXY).filter(Boolean); for (let i = 1; i < Q.length; i++) dist = Math.min(dist, segDist(P, Q[i - 1], Q[i])); }
     else if (d.type === 'text') { const A = toXY(d.a); if (A) { cx.font = '14px sans-serif'; const ls = String(d.s).split('\n'), w = Math.max(...ls.map(t => cx.measureText(t).width)); if (P.x >= A.x - 3 && P.x <= A.x + w + 3 && P.y >= A.y - 16 && P.y <= A.y + 5 + (ls.length - 1) * 18) dist = 0; } }
@@ -904,12 +905,24 @@ $('main').addEventListener('pointerdown', e => {
 }, true);
 // 그린 것 드래그로 옮기기 (끝점 근처를 잡으면 그 점만 이동)
 let drag = null;
+// 사각형 변 근처면 {k: 'a'|'b', f: 't'(가로 위치)|'p'(가격)} 돌려줌
+function rectEdge(d, L) {
+  const A = toXY(d.a), B = toXY(d.b); if (!A || !B) return null;
+  const x0 = Math.min(A.x, B.x), x1 = Math.max(A.x, B.x), y0 = Math.min(A.y, B.y), y1 = Math.max(A.y, B.y), m = 6;
+  const inY = L.y >= y0 - m && L.y <= y1 + m, inX = L.x >= x0 - m && L.x <= x1 + m;
+  if (inY && Math.abs(L.x - A.x) < m) return {k: 'a', f: 't'};
+  if (inY && Math.abs(L.x - B.x) < m) return {k: 'b', f: 't'};
+  if (inX && Math.abs(L.y - A.y) < m) return {k: 'a', f: 'p'};
+  if (inX && Math.abs(L.y - B.y) < m) return {k: 'b', f: 'p'};
+  return null;
+}
 function startDrag(d, L) {
   const p0 = toPt(L.x, L.y, false); if (!p0) return;
   let handle = null;
   if (d.a && d.b) {
     const A = toXY(d.a), B = toXY(d.b);
     if (A && Math.hypot(A.x - L.x, A.y - L.y) < 9) handle = 'a'; else if (B && Math.hypot(B.x - L.x, B.y - L.y) < 9) handle = 'b';
+    else if (d.type === 'rect') handle = rectEdge(d, L); // 변을 잡으면 그 변만 이동
   }
   drag = {d, o: JSON.parse(JSON.stringify(d)), p0, handle};
   $('main').style.cursor = 'grabbing';
@@ -919,7 +932,8 @@ addEventListener('pointermove', e => {
   if (!drag) return;
   const L = local(e), p = toPt(L.x, L.y, !!drag.handle); if (!p) return;
   const {d, o, p0, handle} = drag, dt = p.t - p0.t, dp = p.p - p0.p;
-  if (handle) d[handle] = p;
+  if (handle && handle.k) d[handle.k] = {...d[handle.k], [handle.f]: p[handle.f]};
+  else if (handle) d[handle] = p;
   else if (d.type === 'hline') d.p = o.p + dp;
   else if (d.type === 'hray') { d.t = o.t + dt; d.p = o.p + dp; }
   else if (d.type === 'brush') d.pts = o.pts.map(q => mv(q, dt, dp));
@@ -936,6 +950,18 @@ $('main').addEventListener('contextmenu', e => {
   }
   temp = null; measuring = false; if (tool !== 'cursor') { ruler = null; setTool('cursor'); }
 }, true);
+// 커서 모드에서 사각형 변 위에 올리면 크기 조절 커서
+$('main').addEventListener('pointermove', e => {
+  if (drag || tool !== 'cursor' || tog.lock || tog.hide) return;
+  const L = local(e); let c = '';
+  for (let k = drawings.length - 1; k >= 0 && !c; k--) {
+    const d = drawings[k]; if (d.type !== 'rect') continue;
+    const A = toXY(d.a), B = toXY(d.b);
+    if ((A && Math.hypot(A.x - L.x, A.y - L.y) < 9) || (B && Math.hypot(B.x - L.x, B.y - L.y) < 9)) c = 'move';
+    else { const h = rectEdge(d, L); if (h) c = h.f === 't' ? 'ew-resize' : 'ns-resize'; }
+  }
+  $('main').style.cursor = c;
+});
 $('main').addEventListener('pointermove', e => { if (measuring && ruler) { const L = local(e); const p = toPt(L.x, L.y, true); if (p) ruler.b = p; } });
 
 $('tools').addEventListener('click', e => {
