@@ -188,7 +188,7 @@ const prim = () => ctype === 'line' ? lineMain : candle;
 
 let syncing = false;
 const sync = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => {
-  if (syncing || !r) return; syncing = true; b.timeScale().setVisibleLogicalRange(r); syncing = false;
+  if (syncing || !r) return; syncing = true; try { b.timeScale().setVisibleLogicalRange(r); } catch (e) {} finally { syncing = false; }
 });
 sync(main, rsiChart); sync(rsiChart, main);
 
@@ -295,15 +295,18 @@ const idxOfTime = t => { // 이진 탐색
 // 차트와 RSI 십자선 연동
 let xSync = false, ghostX = null;
 const onMove = (other, otherSeries, val) => p => {
-  if (xSync) return;
-  // 마지막 봉 오른쪽(예상 흐름 영역)은 봉이 없어서 반대쪽 칸에 세로선을 직접 그림
-  ghostX = p && p.point && (!p.time || idxOfTime(p.time) < 0) && p.point.x < main.timeScale().width() ? {x: p.point.x, pane: other === main ? 'main' : 'rsi'} : null;
-  if (!p || !p.time) { hoverIdx = null; legend(); xSync = true; other.clearCrosshairPosition(); xSync = false; return; }
-  const i = idxOfTime(p.time); hoverIdx = i < 0 ? null : i; legend(hoverIdx);
-  const v = i < 0 ? null : val(i);
+  if (xSync || $('draw').classList.contains('act')) return; // 그리기 도구 중엔 toolCross가 처리
   xSync = true;
-  if (v == null) other.clearCrosshairPosition(); else other.setCrosshairPosition(v, p.time, otherSeries());
-  xSync = false;
+  try {
+    // 마지막 봉 오른쪽(예상 흐름 영역)은 봉이 없어서 반대쪽 칸에 세로선을 직접 그림
+    ghostX = p && p.point && (!p.time || idxOfTime(p.time) < 0) && p.point.x < main.timeScale().width() ? {x: p.point.x, pane: other === main ? 'main' : 'rsi'} : null;
+    const i = p && p.time ? idxOfTime(p.time) : -1;
+    hoverIdx = i < 0 ? null : i;
+    try { legend(hoverIdx == null ? undefined : hoverIdx); } catch (e) {}
+    const v = i < 0 ? null : val(i);
+    if (v == null || !isFinite(v)) other.clearCrosshairPosition(); else other.setCrosshairPosition(v, p.time, otherSeries());
+  } catch (e) { try { other.clearCrosshairPosition(); } catch (_) {} }
+  finally { xSync = false; }
 };
 main.subscribeCrosshairMove(onMove(rsiChart, () => rsiS, i => ind.rsi[i]));
 rsiChart.subscribeCrosshairMove(onMove(main, prim, i => bars[i].close));
@@ -624,11 +627,23 @@ function frame() {
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
     if (temp) drawOne(temp, false);
     if (api.zone && mode === 'live') zoneBand(api.zone.a, api.zone.b);
-    if (ghostX && ghostX.pane === 'main') { cx.strokeStyle = '#758696'; cx.lineWidth = 1; cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(ghostX.x, 0); cx.lineTo(ghostX.x, cv.height); cx.stroke(); cx.setLineDash([]); }
+    if (ghostX && (ghostX.pane === 'main' || ghostX.pane === 'both')) {
+      cx.strokeStyle = '#758696'; cx.lineWidth = 1; cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(ghostX.x, 0); cx.lineTo(ghostX.x, cv.height);
+      if (ghostX.y != null) { cx.moveTo(0, ghostX.y); cx.lineTo(plotW(), ghostX.y); }
+      cx.stroke(); cx.setLineDash([]);
+    }
+    if (ghostX && ghostX.pane === 'both' && ghostX.y != null) {
+      const d = new Date(t2c(ghostX.t) * 1000), z = n => String(n).padStart(2, '0');
+      const tl = `${d.getUTCMonth() + 1}/${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`, pl = fmt(ghostX.p);
+      cx.font = '12px "Segoe UI","Malgun Gothic",sans-serif'; cx.textBaseline = 'middle';
+      const tag = (s, x, y) => { const w = cx.measureText(s).width + 10; cx.fillStyle = '#363c4e'; cx.fillRect(x, y - 10, w, 20); cx.fillStyle = '#fff'; cx.fillText(s, x + 5, y); return w; };
+      const pw = cx.measureText(pl).width + 10; tag(pl, plotW() - pw, ghostX.y);
+      const tw = cx.measureText(tl).width + 10; tag(tl, Math.min(Math.max(0, ghostX.x - tw / 2), plotW() - tw), cv.clientHeight - main.timeScale().height() / 2);
+    }
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, rsi: ind.rsi, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
-      if (ghostX && ghostX.pane === 'rsi') { cxR.strokeStyle = '#758696'; cxR.lineWidth = 1; cxR.setLineDash([4, 4]); cxR.beginPath(); cxR.moveTo(ghostX.x, 0); cxR.lineTo(ghostX.x, cvR.height); cxR.stroke(); cxR.setLineDash([]); }
+      if (ghostX && (ghostX.pane === 'rsi' || ghostX.pane === 'both')) { cxR.strokeStyle = '#758696'; cxR.lineWidth = 1; cxR.setLineDash([4, 4]); cxR.beginPath(); cxR.moveTo(ghostX.x, 0); cxR.lineTo(ghostX.x, cvR.height); cxR.stroke(); cxR.setLineDash([]); }
       // 프랙탈 구간: RSI 칸에도 같은 노란 영역
       const zr = temp && temp.type === 'zone' ? [temp.a.t, temp.b.t] : api.zone && mode === 'live' ? [api.zone.a, api.zone.b] : null;
       if (zr) {
@@ -673,6 +688,7 @@ function setTool(t) {
   tool = t; temp = null;
   if (t !== 'ruler') ruler = null;
   cv.classList.toggle('act', t !== 'cursor');
+  if (t === 'cursor' && ghostX && ghostX.pane === 'both') ghostX = null;
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   try { syncZoneBtn(); } catch (e) {}
 }
@@ -699,14 +715,41 @@ cv.addEventListener('pointerdown', e => {
   else if (tool === 'ruler') ruler = {a: p, b: p};
   else if (tool === 'text') {
     const L = local(e), inp = $('txtIn');
-    inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
+    inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
     setTimeout(() => inp.focus(), 0);
   } else if (['line', 'ray', 'fib', 'range', 'zone'].includes(tool)) {
     if (!temp) temp = {type: tool, a: p, b: p};
     else { temp.b = p; finish(temp); }
   }
 });
+// 그리기·프랙탈 구간 선택 대기 중에도 십자선(가격·시간)과 RSI 연동 유지
+function toolCross(e) {
+  xSync = true;
+  try {
+    if (!e || !bars.length) {
+      if (ghostX && ghostX.pane === 'both') ghostX = null;
+      main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition(); hoverIdx = null; legend(); return;
+    }
+    const L = local(e), l = main.timeScale().coordinateToLogical(L.x), pr = prim().coordinateToPrice(L.y);
+    if (l == null || pr == null) return;
+    const i = Math.round(l);
+    if (i >= 0 && i < bars.length) {
+      ghostX = null;
+      const tm = t2c(bars[i].time);
+      main.setCrosshairPosition(pr, tm, prim());
+      const r = ind.rsi[i];
+      if (r == null) rsiChart.clearCrosshairPosition(); else rsiChart.setCrosshairPosition(r, tm, rsiS);
+      hoverIdx = i; legend(i);
+    } else { // 마지막 봉 오른쪽(봉 없는 곳)은 직접 그림
+      main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition();
+      ghostX = {x: L.x, y: L.y, p: pr, t: bars[0].time + i * TF_MS[tf], pane: 'both'};
+      hoverIdx = null; legend();
+    }
+  } catch (_) {} finally { xSync = false; }
+}
+cv.addEventListener('pointerleave', () => toolCross(null));
 cv.addEventListener('pointermove', e => {
+  toolCross(e);
   const p = posOf(e, tool !== 'brush'); if (!p) return;
   if (tool === 'brush' && down && temp) temp.pts.push(p);
   else if (tool === 'ruler' && down && ruler) ruler.b = p;
@@ -723,10 +766,30 @@ cv.addEventListener('pointerup', () => {
 });
 $('txtIn').addEventListener('keydown', e => {
   const inp = e.target;
-  if (e.key === 'Enter') { if (inp.value.trim()) finish({type: 'text', a: {t: +inp.dataset.t, p: +inp.dataset.p}, s: inp.value.trim()}); inp.style.display = 'none'; }
+  if (e.key === 'Enter') {
+    const v = inp.value.trim();
+    if (inp.dataset.edit) { // 기존 텍스트 수정 (비우면 삭제)
+      const k = drawings.findIndex(d => String(d.id) === inp.dataset.edit);
+      if (k >= 0) { if (v) drawings[k].s = v; else drawings.splice(k, 1); save(); }
+      inp.dataset.edit = '';
+    } else if (v) finish({type: 'text', a: {t: +inp.dataset.t, p: +inp.dataset.p}, s: v});
+    inp.style.display = 'none';
+  }
   if (e.key === 'Escape') { inp.style.display = 'none'; setTool('cursor'); }
   e.stopPropagation();
 });
+// 텍스트 더블클릭하면 수정
+$('main').addEventListener('dblclick', e => {
+  if (tool !== 'cursor' || tog.lock || e.target === $('txtIn')) return;
+  const L = local(e), d = hit(L);
+  if (!d || d.type !== 'text') return;
+  const A = toXY(d.a), inp = $('txtIn'); if (!A) return;
+  drag = null; $('main').style.cursor = '';
+  inp.style.left = A.x + 'px'; inp.style.top = (A.y - 20) + 'px'; inp.style.display = 'block';
+  inp.value = d.s; inp.dataset.edit = String(d.id);
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  e.preventDefault(); e.stopPropagation();
+}, true);
 $('txtIn').addEventListener('blur', e => { e.target.style.display = 'none'; if (tool === 'text' && !tog.keep) setTool('cursor'); });
 
 // 커서 모드: 그림 선택, Shift+클릭 측정
@@ -838,6 +901,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=21"></script>
+<script src="fractal.js?v=22"></script>
 </body>
 </html>

@@ -38,6 +38,8 @@ css.textContent = `
 #fx .fi{border:1px solid var(--line);border-radius:6px;padding:6px 9px;margin-bottom:5px;font-size:12px;line-height:1.5;cursor:pointer}
 #fx .fi:hover{background:var(--hov)}
 #fx .fi b{font-size:13px}
+#fx .fi .memo{width:100%;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 6px;color:var(--ink);font-size:12px;cursor:text}
+#fx .fi .memo:focus{outline:1px solid var(--acc)}
 #fx .go:hover{background:rgba(240,185,11,.12)}
 #fx .up{color:var(--up)}#fx .dn{color:var(--dn)}
 #fx .tfb{background:transparent;border:1px solid transparent;color:var(--mute);border-radius:4px;padding:3px 8px;cursor:pointer;font-size:12px;min-height:28px}
@@ -321,7 +323,11 @@ function toggleFav(i) {
   }
   setFavs(a); render(); select(selIdx); renderFavs(); syncPush();
 }
+let favPending = false;
 function renderFavs() {
+  const ae = document.activeElement; // 메모 입력 중엔 다시 그리지 않음
+  if (ae && ae.dataset && ae.dataset.memo != null && $('fxFav').contains(ae)) { favPending = true; return; }
+  favPending = false;
   const a = favs();
   const S = syncCfg();
   const head = `<div class="fav"><h4>★ 즐겨찾기 (${a.length}) <button class="tfb" id="fxSyncBtn" style="float:right">${S.token ? '동기화 켜짐 ✓' : '동기화 설정'}</button></h4>
@@ -339,7 +345,8 @@ function renderFavs() {
     return `<div class="fi" data-fav="${j}"><button class="star on" data-unfav="${j}" title="즐겨찾기 해제">★</button>
       <b>${esc(fdt(r.te))}</b> · <span style="color:var(--acc)">유사도 ${r.score.toFixed(0)}점</span> · ${TFL[f.tf] || esc(f.tf)}<br>
       <span style="color:var(--mute)">비교 구간 ${esc(fdt(f.qa))} ~ ${esc(fdt(f.qb))}</span><br>
-      이후 ${f.hz}봉: 최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span></div>`;
+      이후 ${f.hz}봉: 최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span>
+      <input class="memo" data-memo="${j}" maxlength="200" placeholder="메모 (Enter로 저장)" value="${esc(f.memo || '')}"></div>`;
   }).join('') + '</div>';
 }
 // ---------- 즐겨찾기 자동 동기화 (GitHub 비공개 Gist) ----------
@@ -359,7 +366,7 @@ function merge(remote) { // 양쪽 합치기, 지운 건 다시 살리지 않음
   const d = {...(remote.deleted || {}), ...dels()};
   for (const k in remote.deleted || {}) d[k] = Math.max(d[k] || 0, remote.deleted[k]);
   const m = new Map();
-  [...(remote.favs || []), ...favs()].forEach(f => { if (!(d[f.key] >= f.saved) && (!m.has(f.key) || m.get(f.key).saved < f.saved)) m.set(f.key, f); });
+  [...(remote.favs || []), ...favs()].forEach(f => { if (!(d[f.key] >= f.saved) && (!m.has(f.key) || (m.get(f.key).upd || m.get(f.key).saved) < (f.upd || f.saved))) m.set(f.key, f); });
   const list = [...m.values()].sort((a, b) => b.saved - a.saved);
   try { localStorage.setItem(DKEY, JSON.stringify(d)); } catch (e) {}
   return {favs: list, deleted: d};
@@ -413,9 +420,18 @@ $('fxFav').addEventListener('click', e => {
   if (e.target.closest('#fxSyncBtn')) { $('fxSyncBox').style.display = $('fxSyncBox').style.display === 'block' ? 'none' : 'block'; return; }
   if (e.target.closest('#fxSyncOn')) { syncConnect($('fxTok').value.trim()); return; }
   if (e.target.closest('#fxSyncOff')) { syncDisconnect(); return; }
-  if (e.target.closest('#fxSyncBox')) return;
+  if (e.target.closest('#fxSyncBox') || e.target.closest('[data-memo]')) return;
   const f = e.target.closest('[data-fav]'); if (f) openFav(favs()[+f.dataset.fav]);
 });
+// 즐겨찾기 메모: 칸을 벗어나거나 Enter 누르면 저장
+function saveMemo(inp) {
+  const a = favs(), f = a[+inp.dataset.memo], v = inp.value.trim().slice(0, 200);
+  if (!f || (f.memo || '') === v) return;
+  f.memo = v; f.upd = Date.now(); setFavs(a); syncPush();
+}
+$('fxFav').addEventListener('focusout', () => setTimeout(() => { if (favPending) renderFavs(); }, 0));
+$('fxFav').addEventListener('change', e => { if (e.target.dataset && e.target.dataset.memo != null) saveMemo(e.target); });
+$('fxFav').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.memo != null) { e.preventDefault(); e.target.blur(); } e.stopPropagation(); });
 // 즐겨찾기 열기: 그때 비교 구간·결과를 그대로 다시 띄움
 async function openFav(f) {
   if (!f) return;
@@ -526,15 +542,17 @@ function drawMini(rows, endT, markT) {
     [70, 30].forEach(p => miniR.r.createPriceLine({price: p, color: '#787b86', lineWidth: 1, lineStyle: 2, axisLabelVisible: false}));
     miniR.r.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 100}})});
     let sy = false;
-    const lk = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (sy || !r) return; sy = true; b.timeScale().setVisibleLogicalRange(r); sy = false; });
+    const lk = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (sy || !r) return; sy = true; try { b.timeScale().setVisibleLogicalRange(r); } catch (e) {} finally { sy = false; } });
     lk(mini, miniR); lk(miniR, mini);
     // 십자선 연동
     let xs = false;
     const xl = (src, dst, dstSeries, vals) => src.subscribeCrosshairMove(p => {
       if (xs) return; xs = true;
-      const v = p && p.time != null ? vals().get(p.time) : null;
-      if (v == null) dst.clearCrosshairPosition(); else dst.setCrosshairPosition(v, p.time, dstSeries());
-      xs = false;
+      try {
+        const v = p && p.time != null ? vals().get(p.time) : null;
+        if (v == null) dst.clearCrosshairPosition(); else dst.setCrosshairPosition(v, p.time, dstSeries());
+      } catch (e) { try { dst.clearCrosshairPosition(); } catch (_) {} }
+      finally { xs = false; }
     });
     xl(mini, miniR, () => miniR.r, () => miniR.vals); xl(miniR, mini, () => mini.c, () => mini.vals);
   }
