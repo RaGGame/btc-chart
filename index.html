@@ -617,7 +617,7 @@ function frame() {
     if (cfg.hl) hiLo();
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
     if (temp) drawOne(temp, false);
-    if (api.zone) zoneBand(api.zone.a, api.zone.b);
+    if (api.zone && mode === 'live') zoneBand(api.zone.a, api.zone.b);
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
@@ -806,6 +806,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=7"></script>
+<script src="fractal.js?v=8"></script>
 </body>
 </html>

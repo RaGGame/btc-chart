@@ -31,6 +31,8 @@ css.textContent = `
 #fx .m:hover{background:var(--hov)}
 #fx .m.on{border-color:var(--acc)}
 #fx .m b{font-size:13px}
+#fx .go{margin-top:5px;background:transparent;color:var(--acc);border:1px solid var(--acc);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px;min-height:28px}
+#fx .go:hover{background:rgba(240,185,11,.12)}
 #fx .up{color:var(--up)}#fx .dn{color:var(--dn)}
 #fxMini{height:220px;margin-top:8px;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:none}
 #fxMiniR{height:80px;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;overflow:hidden;display:none}
@@ -49,8 +51,8 @@ api.panel.innerHTML = `<div id="fx">
   <div id="fxList" style="margin-top:8px"></div>
 </div>`;
 const openPanel = () => api.openPanel();
-$('fxPick').addEventListener('click', () => { api.startZone(); msg('차트에서 비교할 구간을 드래그하세요 (또는 시작·끝 두 번 클릭).'); });
-$('fxRecent').addEventListener('click', () => {
+$('fxPick').addEventListener('click', () => { if (api.mode !== 'live') api.showLive(); api.startZone(); msg('차트에서 비교할 구간을 드래그하세요 (또는 시작·끝 두 번 클릭).'); });
+$('fxRecent').addEventListener('click', () => { if (api.mode !== 'live') api.showLive();
   const b = api.getBars(); if (!b.length) return;
   const n = Math.min(DEF_WIN[api.timeframe] || 192, b.length);
   api.zone = {a: b[b.length - n].time, b: b[b.length - 1].time};
@@ -258,9 +260,35 @@ function render() {
     마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
   $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
     <span style="color:var(--mute)">가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
-    최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}</div>`).join('');
+    최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}<br><button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
 }
-$('fxList').addEventListener('click', e => { const m = e.target.closest('.m'); if (m) select(+m.dataset.i); });
+$('fxList').addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (g) { select(+g.dataset.go); goTo(+g.dataset.go); return; }
+  const m = e.target.closest('.m'); if (m) select(+m.dataset.i);
+});
+// 그 때로 이동: 왼쪽 큰 차트에 그 시기를 띄움 (비슷한 구간 노랑, 이후 흐름 파랑)
+let view = null;
+function goTo(i) {
+  const {H, win, hz} = last, e = last.res[i].e, s = e - win + 1;
+  const a = Math.max(0, s - 600), z = Math.min(H.n - 1, e + hz + 300), arr = [];
+  for (let k = a; k <= z; k++) arr.push({time: H.t[k], open: H.o[k], high: H.h[k], low: H.l[k], close: H.c[k], volume: H.v[k]});
+  view = {s: H.t[s], e: H.t[e], f: H.t[e + hz], i};
+  api.showHistory(arr, s - a - 30, e + hz - a + 40, `#${i + 1} ${fdt(H.t[e])} · 유사도 ${last.res[i].score.toFixed(0)}점 보는 중`);
+}
+api.onView(v => { if (v === 'live' || v === 'tf') view = null; });
+api.addOverlay((cx, g) => {
+  if (api.mode !== 'hist' || !view) return;
+  const TF = g.TF_MS[g.tf], h = cx.canvas.height;
+  const band = (t1, t2, fill, line, label) => {
+    const A = g.toXY({t: t1, p: 0}), B = g.toXY({t: t2, p: 0}); if (!A || !B) return;
+    const sp = g.barSpacing / 2, x0 = A.x - sp, x1 = B.x + sp;
+    cx.fillStyle = fill; cx.fillRect(x0, 0, x1 - x0, h);
+    cx.strokeStyle = line; cx.lineWidth = 1; cx.setLineDash([4, 3]); cx.beginPath(); cx.moveTo(x0, 0); cx.lineTo(x0, h); cx.moveTo(x1, 0); cx.lineTo(x1, h); cx.stroke(); cx.setLineDash([]);
+    cx.fillStyle = line; cx.font = 'bold 12px sans-serif'; cx.fillText(label, x0 + 5, 96);
+  };
+  band(view.s, view.e, 'rgba(240,185,11,.10)', '#f0b90b', '비슷한 구간');
+  band(view.e + TF, view.f, 'rgba(66,165,245,.10)', '#42a5f5', '이후 흐름');
+});
 
 // ---------- 결과 미니 차트 ----------
 let mini = null, miniR = null;
@@ -304,7 +332,7 @@ function select(i) {
 
 // ---------- 메인 차트에 예상 흐름 겹쳐 보기 ----------
 api.addOverlay((cx, g) => {
-  if (!last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
+  if (api.mode !== 'live' || !last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
   const {H, qe, hz} = last, e = last.res[selIdx].e, k = H.c[qe] / H.c[e], t0 = H.t[qe], TF = g.TF_MS[g.tf];
   const w = Math.max(1, g.barSpacing * 0.6);
   for (let j = 1; j <= hz; j++) {
