@@ -733,9 +733,9 @@ cv.addEventListener('pointerdown', e => {
     if (!ruler) ruler = {a: p, b: p};
     else { ruler.b = p; const r = ruler; setTool('cursor'); ruler = r; }
   }
-  else if (tool === 'text') {
+  else if (tool === 'text') { // 입력칸 글자가 저장될 글자와 같은 자리에 오게
     const L = local(e), inp = $('txtIn');
-    inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
+    const A = toXY(p) || L; inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
     setTimeout(() => { fitTxt(); inp.focus(); }, 0);
   } else if (['line', 'ray', 'fib', 'range', 'zone'].includes(tool)) {
     if (!temp) temp = {type: tool, a: p, b: p};
@@ -812,7 +812,7 @@ $('main').addEventListener('dblclick', e => {
   if (!d || d.type !== 'text') return;
   const A = toXY(d.a), inp = $('txtIn'); if (!A) return;
   drag = null; $('main').style.cursor = '';
-  inp.style.left = A.x + 'px'; inp.style.top = (A.y - 20) + 'px'; inp.style.display = 'block';
+  inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19) + 'px'; inp.style.display = 'block';
   inp.value = d.s; inp.dataset.edit = String(d.id);
   setTimeout(() => { fitTxt(); inp.focus(); inp.select(); }, 0);
   e.preventDefault(); e.stopPropagation();
