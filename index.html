@@ -509,9 +509,16 @@ function toPt(x, y, snap) {
   }
   return q;
 }
+// lightweight-charts는 소수 논리 위치를 0으로 돌려줘서(다른 타임프레임에서 그린 점) 앞뒤 정수 위치로 보간
+function l2x(ts, l) {
+  const i = Math.floor(l), f = l - i, x0 = ts.logicalToCoordinate(i);
+  if (x0 == null || !f) return x0;
+  const x1 = ts.logicalToCoordinate(i + 1);
+  return x1 == null ? x0 : x0 + (x1 - x0) * f;
+}
 function toXY(q) {
   if (!bars.length) return null;
-  const x = main.timeScale().logicalToCoordinate((q.t - bars[0].time) / TF_MS[tf]), y = prim().priceToCoordinate(q.p);
+  const x = l2x(main.timeScale(), (q.t - bars[0].time) / TF_MS[tf]), y = prim().priceToCoordinate(q.p);
   return x == null || y == null ? null : {x, y};
 }
 const yOf = p => prim().priceToCoordinate(p);
@@ -531,7 +538,7 @@ function resizeCvR() {
 const cvRRO = new ResizeObserver(resizeCvR); cvRRO.observe($('rsi'));
 const toXYR = q => { // q: {t: ms, v: RSI}
   if (!bars.length) return null;
-  const x = rsiChart.timeScale().logicalToCoordinate((q.t - bars[0].time) / TF_MS[tf]), y = rsiS.priceToCoordinate(q.v);
+  const x = l2x(rsiChart.timeScale(), (q.t - bars[0].time) / TF_MS[tf]), y = rsiS.priceToCoordinate(q.v);
   return x == null || y == null ? null : {x, y};
 };
 
