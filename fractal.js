@@ -313,27 +313,107 @@ function favKey(i) { if (!last || !last.res[i]) return null; return `${last.tf}|
 function toggleFav(i) {
   const k = favKey(i); if (!k) return;
   let a = favs();
-  if (a.some(f => f.key === k)) a = a.filter(f => f.key !== k);
+  if (a.some(f => f.key === k)) { a = a.filter(f => f.key !== k); markDel(k); }
   else {
     const {H, qs, qe, hz, tf, mat, res} = last;
     a.unshift({key: k, saved: Date.now(), tf, mat, qa: H.t[qs], qb: H.t[qe], hz, sel: i,
       res: res.map(r => ({te: H.t[r.e], d: r.d, score: r.score, sp: r.sp, sr: r.sr, sg: r.sg, sm: r.sm, up: r.up, dn: r.dn, end: r.end, first: r.first, brk: r.brk}))});
   }
-  setFavs(a); render(); select(selIdx); renderFavs();
+  setFavs(a); render(); select(selIdx); renderFavs(); syncPush();
 }
 function renderFavs() {
   const a = favs();
-  $('fxFav').innerHTML = a.length ? `<div class="fav"><h4>★ 즐겨찾기 (${a.length})</h4>` + a.map((f, j) => {
+  const S = syncCfg();
+  const head = `<div class="fav"><h4>★ 즐겨찾기 (${a.length}) <button class="tfb" id="fxSyncBtn" style="float:right">${S.token ? '동기화 켜짐 ✓' : '동기화 설정'}</button></h4>
+    <div id="fxSyncBox" style="display:none" class="sum">
+      ${S.token ? `GitHub 비공개 Gist에 자동 저장 중이에요. <span style="color:var(--mute)">${esc(syncState)}</span><br><button class="sb" id="fxSyncOff" style="margin-top:6px">이 기기에서 동기화 끄기</button>`
+      : `여러 기기에서 같은 즐겨찾기를 보려면 GitHub 토큰을 한 번 넣어주세요 (기기마다 한 번).<br>
+        1. <a href="https://github.com/settings/tokens/new?scopes=gist&description=btc-chart%20favorites" target="_blank" rel="noopener" style="color:var(--acc)">토큰 만들기</a>를 열고 gist 권한만 체크된 상태로 Generate<br>
+        2. 나온 토큰을 아래에 붙여넣고 연결<br>
+        <input id="fxTok" type="password" placeholder="ghp_..." style="width:100%;margin:6px 0;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px;color:var(--ink)">
+        <button class="pb" id="fxSyncOn">연결</button>
+        <div style="color:var(--mute);margin-top:6px">토큰은 이 브라우저에만 보관되고 즐겨찾기 Gist 읽기·쓰기에만 써요.</div>`}
+    </div>`;
+  $('fxFav').innerHTML = head + a.map((f, j) => {
     const r = f.res[f.sel];
     return `<div class="fi" data-fav="${j}"><button class="star on" data-unfav="${j}" title="즐겨찾기 해제">★</button>
       <b>${esc(fdt(r.te))}</b> · <span style="color:var(--acc)">유사도 ${r.score.toFixed(0)}점</span> · ${TFL[f.tf] || esc(f.tf)}<br>
       <span style="color:var(--mute)">비교 구간 ${esc(fdt(f.qa))} ~ ${esc(fdt(f.qb))}</span><br>
       이후 ${f.hz}봉: 최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span></div>`;
-  }).join('') + '</div>' : '';
+  }).join('') + '</div>';
 }
+// ---------- 즐겨찾기 자동 동기화 (GitHub 비공개 Gist) ----------
+const SKEY = 'btc_fx_sync', DKEY = 'btc_fx_del', GFILE = 'btc-chart-favs.json';
+let syncState = '';
+const syncCfg = () => { try { return JSON.parse(localStorage.getItem(SKEY) || '{}'); } catch (e) { return {}; } };
+const setSync = o => { try { localStorage.setItem(SKEY, JSON.stringify(o)); } catch (e) {} };
+const dels = () => { try { return JSON.parse(localStorage.getItem(DKEY) || '{}'); } catch (e) { return {}; } };
+function markDel(k) { const d = dels(); d[k] = Date.now(); try { localStorage.setItem(DKEY, JSON.stringify(d)); } catch (e) {} }
+async function gh(path, opt = {}) {
+  const S = syncCfg();
+  const r = await fetch('https://api.github.com' + path, {...opt, headers: {Authorization: 'Bearer ' + S.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'}});
+  if (!r.ok) throw new Error(r.status === 401 ? '토큰이 올바르지 않아요' : 'GitHub ' + r.status);
+  return r.json();
+}
+function merge(remote) { // 양쪽 합치기, 지운 건 다시 살리지 않음
+  const d = {...(remote.deleted || {}), ...dels()};
+  for (const k in remote.deleted || {}) d[k] = Math.max(d[k] || 0, remote.deleted[k]);
+  const m = new Map();
+  [...(remote.favs || []), ...favs()].forEach(f => { if (!(d[f.key] >= f.saved) && (!m.has(f.key) || m.get(f.key).saved < f.saved)) m.set(f.key, f); });
+  const list = [...m.values()].sort((a, b) => b.saved - a.saved);
+  try { localStorage.setItem(DKEY, JSON.stringify(d)); } catch (e) {}
+  return {favs: list, deleted: d};
+}
+async function syncPull() {
+  const S = syncCfg(); if (!S.token || !S.gist) return;
+  try {
+    const g = await gh('/gists/' + S.gist);
+    const f = g.files[GFILE]; let txt = f ? f.content : '{}';
+    if (f && f.truncated) txt = await (await fetch(f.raw_url)).text();
+    const m = merge(JSON.parse(txt || '{}'));
+    setFavs(m.favs); syncState = '마지막 동기화 ' + fdt(Date.now()); renderFavs(); if (last) { render(); select(selIdx); }
+    return m;
+  } catch (e) { syncState = '동기화 실패: ' + e.message; renderFavs(); }
+}
+let pushT = null;
+function syncPush() {
+  const S = syncCfg(); if (!S.token || !S.gist) return;
+  clearTimeout(pushT);
+  pushT = setTimeout(async () => {
+    try {
+      const g = await gh('/gists/' + S.gist); const f = g.files[GFILE];
+      let txt = f ? f.content : '{}'; if (f && f.truncated) txt = await (await fetch(f.raw_url)).text();
+      const m = merge(JSON.parse(txt || '{}')); setFavs(m.favs);
+      await gh('/gists/' + S.gist, {method: 'PATCH', body: JSON.stringify({files: {[GFILE]: {content: JSON.stringify(m)}}})});
+      syncState = '마지막 동기화 ' + fdt(Date.now()); renderFavs();
+    } catch (e) { syncState = '동기화 실패: ' + e.message; renderFavs(); }
+  }, 800);
+}
+async function syncConnect(token) {
+  if (!token) return;
+  setSync({token}); syncState = '연결 중…'; renderFavs();
+  try {
+    let gist = null;
+    for (let p = 1; p <= 5 && !gist; p++) {
+      const list = await gh(`/gists?per_page=100&page=${p}`);
+      gist = (list.find(x => x.files && x.files[GFILE]) || {}).id || null;
+      if (list.length < 100) break;
+    }
+    if (!gist) gist = (await gh('/gists', {method: 'POST', body: JSON.stringify({public: false, description: 'btc-chart 즐겨찾기', files: {[GFILE]: {content: JSON.stringify({favs: [], deleted: {}})}}})})).id;
+    setSync({token, gist});
+    await syncPull(); syncPush();
+  } catch (e) { setSync({}); syncState = ''; renderFavs(); msg('동기화 연결 실패: ' + e.message); }
+}
+function syncDisconnect() { setSync({}); syncState = ''; renderFavs(); }
+addEventListener('focus', () => syncPull());
+setInterval(() => { if (document.visibilityState === 'visible') syncPull(); }, 60000);
 $('fxFav').addEventListener('click', e => {
   const u = e.target.closest('[data-unfav]');
-  if (u) { const a = favs(); a.splice(+u.dataset.unfav, 1); setFavs(a); renderFavs(); if (last) { render(); select(selIdx); } return; }
+  if (u) { const a = favs(), [x] = a.splice(+u.dataset.unfav, 1); if (x) markDel(x.key); setFavs(a); renderFavs(); syncPush(); if (last) { render(); select(selIdx); } return; }
+  if (e.target.closest('#fxSyncBtn')) { $('fxSyncBox').style.display = $('fxSyncBox').style.display === 'block' ? 'none' : 'block'; return; }
+  if (e.target.closest('#fxSyncOn')) { syncConnect($('fxTok').value.trim()); return; }
+  if (e.target.closest('#fxSyncOff')) { syncDisconnect(); return; }
+  if (e.target.closest('#fxSyncBox')) return;
   const f = e.target.closest('[data-fav]'); if (f) openFav(favs()[+f.dataset.fav]);
 });
 // 즐겨찾기 열기: 그때 비교 구간·결과를 그대로 다시 띄움
@@ -358,7 +438,7 @@ async function openFav(f) {
   msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)}`);
   render(); select(Math.min(f.sel, res.length - 1));
 }
-renderFavs();
+renderFavs(); syncPull();
 
 // 그 때로 이동: 왼쪽 큰 차트에 그 시기를 띄움 (비슷한 구간 노랑, 이후 흐름 파랑)
 let view = null;
