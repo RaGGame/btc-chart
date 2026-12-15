@@ -37,6 +37,9 @@ css.textContent = `
 #fx .fav h4{margin:14px 0 6px;font-size:14px}
 #fx .fi{border:1px solid var(--line);border-radius:6px;padding:6px 9px;margin-bottom:5px;font-size:12px;line-height:1.5;cursor:pointer}
 #fx .fi:hover{background:var(--hov)}
+#fx .fi.dragging{opacity:.4}
+#fx .fi.over-top{box-shadow:0 -2px 0 var(--acc)}
+#fx .fi.over-bot{box-shadow:0 2px 0 var(--acc)}
 #fx .fi b{font-size:13px}
 #fx .fi .memo{width:100%;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 6px;color:var(--ink);font-size:12px;cursor:text}
 #fx .fi .memo:focus{outline:1px solid var(--acc)}
@@ -308,6 +311,7 @@ $('fxList').addEventListener('click', e => {
 });
 // ---------- 즐겨찾기 (이 브라우저에 저장) ----------
 const FKEY = 'btc_fx_favs';
+const favOrd = f => f.pos != null ? f.pos : -f.saved; // 순서: 끌어서 바꾼 위치, 없으면 최신순
 const favs = () => { try { return JSON.parse(localStorage.getItem(FKEY) || '[]'); } catch (e) { return []; } };
 const setFavs = a => { try { localStorage.setItem(FKEY, JSON.stringify(a)); } catch (e) { msg('브라우저 저장소에 저장하지 못했어요.'); } };
 const TFL = {'5m': '5분', '15m': '15분', '1h': '1시간', '4h': '4시간', '1d': '1일'};
@@ -318,7 +322,7 @@ function toggleFav(i) {
   if (a.some(f => f.key === k)) { a = a.filter(f => f.key !== k); markDel(k); }
   else {
     const {H, qs, qe, hz, tf, mat, res} = last;
-    a.unshift({key: k, saved: Date.now(), tf, mat, qa: H.t[qs], qb: H.t[qe], hz, sel: i,
+    a.unshift({key: k, saved: Date.now(), pos: Math.min(0, ...a.map(favOrd)) - 1, tf, mat, qa: H.t[qs], qb: H.t[qe], hz, sel: i,
       res: res.map(r => ({te: H.t[r.e], d: r.d, score: r.score, sp: r.sp, sr: r.sr, sg: r.sg, sm: r.sm, up: r.up, dn: r.dn, end: r.end, first: r.first, brk: r.brk}))});
   }
   setFavs(a); render(); select(selIdx); renderFavs(); syncPush();
@@ -342,7 +346,7 @@ function renderFavs() {
     </div>`;
   $('fxFav').innerHTML = head + a.map((f, j) => {
     const r = f.res[f.sel];
-    return `<div class="fi" data-fav="${j}"><button class="star on" data-unfav="${j}" title="즐겨찾기 해제">★</button>
+    return `<div class="fi" draggable="true" data-fav="${j}" title="끌어서 순서 바꾸기"><button class="star on" data-unfav="${j}" title="즐겨찾기 해제">★</button>
       <b>${esc(fdt(r.te))}</b> · <span style="color:var(--acc)">유사도 ${r.score.toFixed(0)}점</span> · ${TFL[f.tf] || esc(f.tf)}<br>
       <span style="color:var(--mute)">비교 구간 ${esc(fdt(f.qa))} ~ ${esc(fdt(f.qb))}</span><br>
       이후 ${f.hz}봉: 최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span>
@@ -367,7 +371,7 @@ function merge(remote) { // 양쪽 합치기, 지운 건 다시 살리지 않음
   for (const k in remote.deleted || {}) d[k] = Math.max(d[k] || 0, remote.deleted[k]);
   const m = new Map();
   [...(remote.favs || []), ...favs()].forEach(f => { if (!(d[f.key] >= f.saved) && (!m.has(f.key) || (m.get(f.key).upd || m.get(f.key).saved) < (f.upd || f.saved))) m.set(f.key, f); });
-  const list = [...m.values()].sort((a, b) => b.saved - a.saved);
+  const list = [...m.values()].sort((a, b) => favOrd(a) - favOrd(b));
   try { localStorage.setItem(DKEY, JSON.stringify(d)); } catch (e) {}
   return {favs: list, deleted: d};
 }
@@ -422,6 +426,36 @@ $('fxFav').addEventListener('click', e => {
   if (e.target.closest('#fxSyncOff')) { syncDisconnect(); return; }
   if (e.target.closest('#fxSyncBox') || e.target.closest('[data-memo]')) return;
   const f = e.target.closest('[data-fav]'); if (f) openFav(favs()[+f.dataset.fav]);
+});
+// 즐겨찾기 순서: 끌어다 놓기
+let favDrag = null;
+const fxFavEl = $('fxFav');
+const clearOver = () => fxFavEl.querySelectorAll('.over-top,.over-bot').forEach(x => x.classList.remove('over-top', 'over-bot'));
+fxFavEl.addEventListener('pointerdown', e => { const c = e.target.closest('.fi'); if (c) c.draggable = !e.target.closest('[data-memo]'); });
+fxFavEl.addEventListener('dragstart', e => {
+  const c = e.target.closest && e.target.closest('.fi'); if (!c || e.target.closest('[data-memo]')) { e.preventDefault(); return; }
+  favDrag = +c.dataset.fav; c.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(favDrag)); } catch (_) {}
+});
+fxFavEl.addEventListener('dragover', e => {
+  if (favDrag == null) return;
+  const c = e.target.closest('.fi'); if (!c) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  clearOver(); c.classList.add(top ? 'over-top' : 'over-bot');
+});
+fxFavEl.addEventListener('dragend', () => { favDrag = null; clearOver(); fxFavEl.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging')); });
+fxFavEl.addEventListener('drop', e => {
+  const c = e.target.closest('.fi'); if (favDrag == null || !c) return;
+  e.preventDefault();
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  const a = favs(), from = favDrag, to0 = +c.dataset.fav + (top ? 0 : 1);
+  favDrag = null; clearOver();
+  if (from === to0 || from + 1 === to0) { renderFavs(); return; }
+  const [x] = a.splice(from, 1); const to = to0 > from ? to0 - 1 : to0;
+  a.splice(to, 0, x);
+  a.forEach((f, k) => { if (favOrd(f) !== k) { f.pos = k; f.upd = Date.now(); } }); // 순서를 0,1,2…로 다시 매김
+  setFavs(a); renderFavs(); syncPush();
 });
 // 즐겨찾기 메모: 칸을 벗어나거나 Enter 누르면 저장
 function saveMemo(inp) {
