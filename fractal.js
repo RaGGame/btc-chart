@@ -377,7 +377,7 @@ api.addOverlay((cx, g) => {
     cx.strokeStyle = col; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(O.x, Hh.y); cx.lineTo(O.x, L.y); cx.stroke();
     cx.fillStyle = col; cx.fillRect(O.x - w / 2, Math.min(O.y, C.y), w, Math.max(1, Math.abs(C.y - O.y)));
   }
-  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([5, 3]); cx.beginPath();
+  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([3, 2]); cx.beginPath();
   for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, p: H.c[e + j] * k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke(); cx.setLineDash([]);
   { // 오른쪽 위 고정 배지: 지금 겹쳐 보는 결과와 점수
@@ -394,7 +394,7 @@ api.addOverlay((cx, g) => {
 api.addRsiOverlay((cx, g) => {
   if (api.mode !== 'live' || !last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
   const {H, qe, hz, rsi} = last, e = last.res[selIdx].e, t0 = H.t[qe], TF = g.TF_MS[g.tf];
-  cx.strokeStyle = '#f0b90b'; cx.lineWidth = 2; cx.setLineDash([6, 3]); cx.beginPath();
+  cx.strokeStyle = '#f0b90b'; cx.lineWidth = 2; cx.setLineDash([3, 2]); cx.beginPath();
   let first = true;
   for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, v: j ? rsi[e + j] : rsi[qe]}); if (!P) continue; first ? cx.moveTo(P.x, P.y) : cx.lineTo(P.x, P.y); first = false; }
   cx.stroke(); cx.setLineDash([]);
