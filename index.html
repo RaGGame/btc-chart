@@ -49,7 +49,7 @@ main{flex:1;display:flex;min-height:0}
 footer{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:3px 10px;border-top:1px solid var(--line);background:var(--panel);font-size:12px}
 footer .btn{min-height:28px;padding:3px 8px}
 footer input[type=date]{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:3px 6px;color-scheme:dark}
-aside{width:280px;border-left:1px solid var(--line);background:var(--panel);padding:12px;overflow:auto;display:none}
+aside{width:360px;border-left:1px solid var(--line);background:var(--panel);padding:12px;overflow:auto;display:none}
 aside.open{display:block}
 aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;margin:0 0 8px}
 @media(max-width:1500px){.stat.v24{display:none}}
@@ -92,6 +92,8 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
 <main>
   <div class="tools" id="tools">
     <button data-tool="cursor" class="on" title="커서 (Esc) · Shift+클릭: 측정"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></button>
+    <button data-tool="zone" title="구간 선택 → 유사 프랙탈 찾기 (드래그)"><svg viewBox="0 0 24 24"><path d="M6 3v18M18 3v18"/><path d="M6 12h12" stroke-dasharray="2 2"/><path d="M9 9l-3 3 3 3M15 9l3 3-3 3"/></svg></button>
+    <hr>
     <button data-tool="line" title="추세선"><svg viewBox="0 0 24 24"><path d="M4 20L20 4"/><circle cx="4" cy="20" r="1.6"/><circle cx="20" cy="4" r="1.6"/></svg></button>
     <button data-tool="ray" title="연장선 (오른쪽으로 연장)"><svg viewBox="0 0 24 24"><path d="M4 20L22 2"/><circle cx="4" cy="20" r="1.6"/><circle cx="11" cy="13" r="1.6"/></svg></button>
     <button data-tool="hline" title="수평선 (Alt+H)"><svg viewBox="0 0 24 24"><path d="M2 12h20"/><circle cx="12" cy="12" r="1.6"/></svg></button>
@@ -115,11 +117,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div></div>
   </div>
-  <aside id="side">
-    <h3>유사 프랙탈</h3>
-    <p>과거 BTC 데이터에서 지금 차트·RSI 모양과 비슷한 구간을 찾아 보여줄 자리입니다. 다음 단계에서 연결됩니다.</p>
-    <div id="fractalOut"></div>
-  </aside>
+  <aside id="side"><div id="fractalOut"></div></aside>
 </main>
 <footer>
   <div class="grp" id="ranges"></div>
@@ -537,11 +535,21 @@ function drawOne(d, hi) {
     const P = d.pts.map(toXY).filter(Boolean); if (P.length < 2) return;
     cx.lineJoin = cx.lineCap = 'round';
     cx.beginPath(); P.forEach((q, i) => i ? cx.lineTo(q.x, q.y) : cx.moveTo(q.x, q.y)); cx.stroke();
+  } else if (d.type === 'zone') {
+    zoneBand(d.a.t, d.b.t);
   } else if (d.type === 'text') {
     const A = toXY(d.a); if (!A) return;
     cx.font = '14px "Segoe UI","Malgun Gothic",sans-serif'; cx.fillStyle = c; cx.fillText(d.s, A.x, A.y);
     if (hi) { const w = cx.measureText(d.s).width; cx.strokeStyle = '#f0b90b'; cx.lineWidth = 1; cx.strokeRect(A.x - 3, A.y - 16, w + 6, 21); }
   }
+}
+function zoneBand(t1, t2) {
+  const A = toXY({t: Math.min(t1, t2), p: 0}), B = toXY({t: Math.max(t1, t2), p: 0}); if (!A || !B) return;
+  const sp = main.timeScale().options().barSpacing / 2, x0 = A.x - sp, x1 = B.x + sp;
+  cx.fillStyle = 'rgba(240,185,11,.10)'; cx.fillRect(x0, 0, x1 - x0, cv.height);
+  cx.strokeStyle = 'rgba(240,185,11,.7)'; cx.lineWidth = 1; cx.setLineDash([4, 3]);
+  cx.beginPath(); cx.moveTo(x0, 0); cx.lineTo(x0, cv.height); cx.moveTo(x1, 0); cx.lineTo(x1, cv.height); cx.stroke(); cx.setLineDash([]);
+  cx.fillStyle = '#f0b90b'; cx.font = FONT; cx.fillText(`선택 구간 ${Math.round((Math.max(t1, t2) - Math.min(t1, t2)) / TF_MS[tf]) + 1}봉`, x0 + 4, cv.height - 30);
 }
 function hiLo() { // 화면에 보이는 구간의 고점·저점
   const r = main.timeScale().getVisibleLogicalRange(); if (!r) return;
@@ -570,6 +578,8 @@ function frame() {
     if (cfg.hl) hiLo();
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
     if (temp) drawOne(temp, false);
+    if (api.zone) zoneBand(api.zone.a, api.zone.b);
+    overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     if (ruler) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
     cx.restore();
   }
@@ -605,6 +615,12 @@ function setTool(t) {
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
 }
 function finish(d) {
+  if (d.type === 'zone') {
+    const a = Math.min(d.a.t, d.b.t), b = Math.max(d.a.t, d.b.t);
+    api.zone = {a, b}; temp = null; setTool('cursor');
+    zoneHooks.forEach(f => { try { f(api.zone) } catch (e) { console.error(e) } });
+    return;
+  }
   d.id = Date.now(); drawings.push(d); save(); temp = null; sel = d.id;
   if (!tog.keep) setTool('cursor');
 }
@@ -622,7 +638,7 @@ cv.addEventListener('pointerdown', e => {
     const L = local(e), inp = $('txtIn');
     inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
     setTimeout(() => inp.focus(), 0);
-  } else if (['line', 'ray', 'fib', 'range'].includes(tool)) {
+  } else if (['line', 'ray', 'fib', 'range', 'zone'].includes(tool)) {
     if (!temp) temp = {type: tool, a: p, b: p};
     else { temp.b = p; finish(temp); }
   }
@@ -686,7 +702,7 @@ addEventListener('keydown', e => {
 });
 
 // ---------- 확장용 API (유사 프랙탈 기능을 여기에 붙임) ----------
-const hooks = [];
+const hooks = [], zoneHooks = [], overlays = [];
 const api = {
   get timeframe() { return tf; },
   getBars: () => bars.slice(),                // 캔들 (time=ms, UTC)
@@ -698,6 +714,11 @@ const api = {
   panel: $('fractalOut'),
   openPanel: () => $('side').classList.add('open'),
   onUpdate: f => hooks.push(f),
+  zone: null,                                 // 선택한 구간 {a, b} (ms)
+  onZone: f => zoneHooks.push(f),             // 구간을 새로 선택하면 호출
+  startZone: () => setTool('zone'),
+  addOverlay: f => overlays.push(f),          // 메인 차트 위에 그리기 (cx, helpers)
+  fmt, t2c, TF_MS, tfLabel: () => TFS.find(x => x[0] === tf)[1],
   charts: {main, rsi: rsiChart, candle, rsiSeries: rsiS},
 };
 window.BTCChart = api;
@@ -706,5 +727,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
+<script src="fractal.js"></script>
 </body>
 </html>

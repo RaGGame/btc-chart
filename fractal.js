@@ -1,0 +1,304 @@
+// 유사 프랙탈 찾기: 차트에서 고른 구간과 캔들·RSI 흐름이 가장 비슷한 과거 구간을 찾아 그 뒤 흐름을 보여줌
+// 비교 방식 (매매 정리 프로젝트 find_similar.py와 같음):
+//   창 안의 로그 가격 경로 + 이동평균 20/100/200 배열 (구간 종가 기준 z정규화, 최근 봉일수록 가중)
+//   + RSI14 레벨·모양 (10pt 차이 = 1) + 구간 전체 변동폭 비슷한 정도 (×2). 값이 낮을수록 비슷.
+{
+const api = window.BTCChart;
+const REST = 'https://fapi.binance.com';
+const BIN_TF = {'15m': 1, '1h': 1, '4h': 1}; // data/<tf>.bin: 2020-01부터 (int32 분, float32 시고저종량)
+const DEF_WIN = {'5m': 192, '15m': 192, '1h': 240, '4h': 120, '1d': 60};
+const TOP = 5;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fmt = api.fmt;
+const fdt = ms => { const d = new Date(ms), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const pct = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+
+// ---------- UI ----------
+const css = document.createElement('style');
+css.textContent = `
+#fx h3{margin:0 0 6px;font-size:15px}
+#fx p{color:var(--mute);font-size:12px;margin:0 0 10px}
+#fx .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+#fx .pb{background:var(--acc);color:#111;border:0;border-radius:4px;padding:7px 12px;font-weight:600;cursor:pointer;min-height:34px}
+#fx .sb{background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 10px;cursor:pointer;min-height:34px}
+#fx input[type=number]{width:70px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px;color:var(--ink)}
+#fx .msg{font-size:12px;color:var(--mute);min-height:18px;margin-bottom:6px}
+#fx .bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-bottom:8px;display:none}
+#fx .bar i{display:block;height:100%;width:0;background:var(--acc)}
+#fx .sum{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px;margin-bottom:8px;line-height:1.6}
+#fx .m{border:1px solid var(--line);border-radius:6px;padding:7px 9px;margin-bottom:6px;cursor:pointer;font-size:12px;line-height:1.55}
+#fx .m:hover{background:var(--hov)}
+#fx .m.on{border-color:var(--acc)}
+#fx .m b{font-size:13px}
+#fx .up{color:var(--up)}#fx .dn{color:var(--dn)}
+#fxMini{height:220px;margin-top:8px;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:none}
+#fxMiniR{height:80px;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;overflow:hidden;display:none}
+#fx label{font-size:12px;color:var(--mute);display:flex;gap:6px;align-items:center}
+`;
+document.head.appendChild(css);
+api.panel.innerHTML = `<div id="fx">
+  <h3>유사 프랙탈</h3>
+  <p>차트에서 구간을 드래그하면 2020년부터 지금까지 같은 타임프레임 전체에서 캔들·이동평균·RSI 흐름이 가장 비슷한 구간 ${TOP}개를 찾아 그 뒤 흐름을 보여줘요.</p>
+  <div class="row"><button class="pb" id="fxPick">구간 선택</button><button class="sb" id="fxRecent">최근 구간으로 찾기</button></div>
+  <div class="row"><label>이후 봉 수 <input type="number" id="fxHz" min="5" max="1000"></label><label><input type="checkbox" id="fxGhost" checked> 차트에 예상 흐름 겹쳐 보기</label></div>
+  <div class="bar" id="fxBar"><i></i></div>
+  <div class="msg" id="fxMsg"></div>
+  <div id="fxSum"></div>
+  <div id="fxMini"></div><div id="fxMiniR"></div>
+  <div id="fxList" style="margin-top:8px"></div>
+</div>`;
+const openPanel = () => api.openPanel();
+$('fxPick').addEventListener('click', () => { api.startZone(); msg('차트에서 비교할 구간을 드래그하세요 (또는 시작·끝 두 번 클릭).'); });
+$('fxRecent').addEventListener('click', () => {
+  const b = api.getBars(); if (!b.length) return;
+  const n = Math.min(DEF_WIN[api.timeframe] || 192, b.length);
+  api.zone = {a: b[b.length - n].time, b: b[b.length - 1].time};
+  run();
+});
+api.onZone(() => { openPanel(); run(); });
+$('fxHz').addEventListener('change', () => { if (api.zone && last) run(); });
+
+let barPct = 0;
+function msg(t) { $('fxMsg').textContent = t; }
+function prog(p) { const b = $('fxBar'); b.style.display = p == null ? 'none' : 'block'; b.firstElementChild.style.width = (p || 0) * 100 + '%'; }
+
+// ---------- 과거 데이터 ----------
+const cache = {};
+async function klines(tf, params) {
+  const q = new URLSearchParams({symbol: 'BTCUSDT', interval: tf, limit: 1500, ...params});
+  const r = await fetch(`${REST}/fapi/v1/klines?${q}`);
+  if (!r.ok) throw new Error('바이낸스 HTTP ' + r.status);
+  return r.json();
+}
+async function readBin(tf) {
+  const r = await fetch(`data/${tf}.bin`);
+  if (!r.ok) throw new Error('data 파일 없음');
+  const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await rd.read(); if (done) break;
+    parts.push(value); got += value.length;
+    msg(`과거 데이터 받는 중… ${(got / 1048576).toFixed(1)} MB${total ? ' / ' + (total / 1048576).toFixed(1) + ' MB' : ''}`);
+    if (total) prog(got / total * 0.5);
+  }
+  const buf = new Uint8Array(got); let o = 0; parts.forEach(p => { buf.set(p, o); o += p.length; });
+  const n = got / 24, dv = new DataView(buf.buffer);
+  const H = mk(n);
+  for (let i = 0; i < n; i++) {
+    const b = i * 24;
+    H.t[i] = dv.getInt32(b, true) * 6e4;
+    H.o[i] = dv.getFloat32(b + 4, true); H.h[i] = dv.getFloat32(b + 8, true); H.l[i] = dv.getFloat32(b + 12, true);
+    H.c[i] = dv.getFloat32(b + 16, true); H.v[i] = dv.getFloat32(b + 20, true);
+  }
+  return H;
+}
+function mk(n) { return {t: new Float64Array(n), o: new Float64Array(n), h: new Float64Array(n), l: new Float64Array(n), c: new Float64Array(n), v: new Float64Array(n), n}; }
+function fromRows(rows) {
+  const H = mk(rows.length);
+  rows.forEach((k, i) => { H.t[i] = k[0]; H.o[i] = +k[1]; H.h[i] = +k[2]; H.l[i] = +k[3]; H.c[i] = +k[4]; H.v[i] = +k[5]; });
+  return H;
+}
+function concat(A, B) {
+  const H = mk(A.n + B.n);
+  for (const k of ['t', 'o', 'h', 'l', 'c', 'v']) { H[k].set(A[k], 0); H[k].set(B[k], A.n); }
+  return H;
+}
+async function forward(tf, from) { // from 이후 지금까지
+  const rows = [];
+  for (let i = 0; i < 400; i++) {
+    const k = await klines(tf, {startTime: from});
+    rows.push(...k);
+    if (k.length < 1500) break;
+    from = k[k.length - 1][0] + 1;
+    msg(`최근 데이터 받는 중… ${rows.length.toLocaleString()}봉`);
+  }
+  return rows;
+}
+async function history(tf) {
+  const now = Date.now();
+  if (cache[tf] && now - cache[tf].at < 60e3) return cache[tf].H;
+  let H;
+  if (cache[tf]) H = cache[tf].H;
+  else if (BIN_TF[tf]) { try { H = await readBin(tf); } catch (e) { H = null; } }
+  if (!H) { // 파일이 없으면 바이낸스에서 직접 (5분봉은 최근 약 5개월)
+    const start = tf === '5m' ? now - 150 * 864e5 : Date.UTC(2019, 8, 1);
+    H = fromRows(await forward(tf, start));
+  } else {
+    // 파일 이후 ~ 지금. 마지막 봉(아직 진행 중일 수 있음)은 다시 받음
+    const lastT = H.t[H.n - 1];
+    const rows = (await forward(tf, lastT)).filter(k => k[0] >= lastT);
+    let keep = H.n; while (keep > 0 && H.t[keep - 1] >= lastT) keep--;
+    const A = {n: keep}; for (const k of ['t', 'o', 'h', 'l', 'c', 'v']) A[k] = H[k].subarray(0, keep);
+    H = concat(A, fromRows(rows));
+  }
+  cache[tf] = {H, at: now};
+  return H;
+}
+
+// ---------- 계산 (Web Worker) ----------
+const workerSrc = `
+function vwma(c,v,n){const o=new Float64Array(c.length).fill(NaN);let pv=0,vv=0;for(let i=0;i<c.length;i++){pv+=c[i]*v[i];vv+=v[i];if(i>=n){pv-=c[i-n]*v[i-n];vv-=v[i-n];}if(i>=n-1)o[i]=vv>0?pv/vv:c[i];}return o;}
+function wma(c,n){const o=new Float64Array(c.length).fill(NaN);const den=n*(n+1)/2;let s=0,ws=0;
+  for(let i=0;i<c.length;i++){ // 증분 계산
+    if(i<n){ws+=c[i]*(i+1);s+=c[i];if(i===n-1)o[i]=ws/den;continue;}
+    ws=ws+n*c[i]-s; s=s+c[i]-c[i-n]; o[i]=ws/den;}
+  return o;}
+function rsi(c,n){const o=new Float64Array(c.length).fill(NaN);if(c.length<=n)return o;let g=0,l=0;
+  for(let i=1;i<=n;i++){const d=c[i]-c[i-1];d>0?g+=d:l-=d;}g/=n;l/=n;o[n]=l===0?100:100-100/(1+g/l);
+  for(let i=n+1;i<c.length;i++){const d=c[i]-c[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o[i]=l===0?100:100-100/(1+g/l);}return o;}
+function slide(a,w,isMax){const n=a.length,o=new Float64Array(n).fill(NaN),q=new Int32Array(n);let h=0,t=0;
+  for(let i=0;i<n;i++){while(t>h&&(isMax?a[q[t-1]]<=a[i]:a[q[t-1]]>=a[i]))t--;q[t++]=i;if(q[h]<=i-w)h++;if(i>=w-1)o[i]=a[q[h]];}return o;}
+onmessage=e=>{
+  const {c,h,l,v,qs,qe,hz,mat,top}=e.data, N=c.length, win=qe-qs+1;
+  const ma=[20,100,200].map(n=>mat==='wma'?wma(c,n):vwma(c,v,n));
+  const r=rsi(c,14);
+  const F=[c,...ma].map(a=>{const o=new Float64Array(N);for(let i=0;i<N;i++)o[i]=Math.log(a[i]);return o;});
+  const lh=slide(h,win,true), ll=slide(l,win,false);
+  const w=new Float64Array(win);let ws=0;for(let j=0;j<win;j++){w[j]=0.5+j/(Math.max(win-1,1));ws+=w[j];}for(let j=0;j<win;j++)w[j]/=ws/win;
+  const zs=(st)=>{let s=0,s2=0;for(let j=0;j<win;j++){const x=F[0][st+j];s+=x;s2+=x*x;}const mu=s/win;return [mu,Math.sqrt(Math.max(s2/win-mu*mu,0))+1e-9];};
+  const [qmu,qsd]=zs(qs);
+  const Q=F.map(f=>{const o=new Float64Array(win);for(let j=0;j<win;j++)o[j]=(f[qs+j]-qmu)/qsd;return o;});
+  const QR=new Float64Array(win);for(let j=0;j<win;j++)QR[j]=r[qs+j];
+  const qrange=Math.log(lh[qe]/ll[qe]);
+  const first=199+win, ends=[], dist=[];
+  // 슬라이딩 합으로 각 창 평균·표준편차
+  let s=0,s2=0;
+  for(let i=0;i<N;i++){const x=F[0][i];s+=x;s2+=x*x;if(i>=win){const y=F[0][i-win];s-=y;s2-=y*y;}
+    if(i<first||i+hz>N-1)continue;
+    if(!(i+hz<qs||i-win+1>qe+hz))continue; // 선택 구간·그 이후 흐름과 겹치는 곳 제외
+    const mu=s/win,sd=Math.sqrt(Math.max(s2/win-mu*mu,0))+1e-9,st=i-win+1;
+    let dp=0,dr=0;
+    for(let j=0;j<win;j++){let a=0;for(let k=0;k<4;k++){const z=(F[k][st+j]-mu)/sd-Q[k][j];a+=z*z;}dp+=a/4*w[j];const d=(r[st+j]-QR[j])/10;dr+=d*d*w[j];}
+    dp/=win;dr/=win;
+    const g=Math.log(Math.log(lh[i]/ll[i])/qrange);
+    ends.push(i);dist.push(dp+dr+2*g*g);
+    if((ends.length&4095)===0)postMessage({p:i/N});
+  }
+  const ord=ends.map((_,i)=>i).sort((a,b)=>dist[a]-dist[b]);const picked=[];
+  for(const i of ord){if(picked.every(p=>Math.abs(ends[i]-p.e)>=win/2))picked.push({e:ends[i],d:dist[i]});if(picked.length>=top)break;}
+  postMessage({done:true,picked,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:ends.length});
+};`;
+const wurl = URL.createObjectURL(new Blob([workerSrc], {type: 'text/javascript'}));
+let worker = null;
+function compute(job) {
+  if (worker) worker.terminate();
+  worker = new Worker(wurl);
+  return new Promise((res, rej) => {
+    worker.onmessage = e => { if (e.data.done) res(e.data); else prog(0.5 + e.data.p * 0.5); };
+    worker.onerror = e => rej(new Error(e.message || '계산 오류'));
+    worker.postMessage(job);
+  });
+}
+
+// ---------- 실행 ----------
+let last = null, selIdx = 0, runId = 0;
+async function run() {
+  const z = api.zone; if (!z) return;
+  const tf = api.timeframe, my = ++runId, TF = api.TF_MS[tf];
+  $('fxSum').innerHTML = ''; $('fxList').innerHTML = ''; hideMini(); last = null;
+  prog(0); msg('과거 데이터 준비 중…');
+  let H;
+  try { H = await history(tf); } catch (e) { prog(null); msg('데이터를 받지 못했어요: ' + e.message); return; }
+  if (my !== runId) return;
+  // 선택 구간을 과거 데이터 위치로
+  let qs = -1, qe = -1;
+  for (let i = 0; i < H.n; i++) { if (qs < 0 && H.t[i] >= z.a - TF / 2) qs = i; if (H.t[i] <= z.b + TF / 2) qe = i; }
+  const win = qe - qs + 1;
+  if (qs < 0 || win < 10) { prog(null); msg('구간이 너무 짧아요. 10봉 이상 선택해 주세요.'); return; }
+  if (win > 1000) { prog(null); msg(`구간이 너무 길어요 (${win}봉). 1000봉 이하로 선택해 주세요.`); return; }
+  if (qs < 220) { prog(null); msg('이 구간 이전 데이터가 부족해요. 더 최근 구간을 골라주세요.'); return; }
+  let hz = +$('fxHz').value;
+  if (!hz || hz < 5) { hz = Math.max(10, Math.round(win / 2)); $('fxHz').value = hz; }
+  msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
+  const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
+  let R;
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP}); }
+  catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
+  if (my !== runId) return;
+  prog(null);
+  const res = R.picked.map(p => ({...p, ...outcome(H, p.e, hz, win)}));
+  last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat};
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳 비교`);
+  render(); select(0);
+}
+function outcome(H, e, hz, win) {
+  const c0 = H.c[e]; let mx = -Infinity, mn = Infinity, im = 0, il = 0;
+  for (let i = e + 1; i <= e + hz; i++) { if (H.h[i] > mx) { mx = H.h[i]; im = i; } if (H.l[i] < mn) { mn = H.l[i]; il = i; } }
+  let wl = Infinity; for (let i = e - win + 1; i <= e; i++) wl = Math.min(wl, H.l[i]);
+  return {up: (mx / c0 - 1) * 100, dn: (mn / c0 - 1) * 100, end: (H.c[e + hz] / c0 - 1) * 100, first: im < il ? '고점 먼저' : '저점 먼저', brk: mn < wl};
+}
+function render() {
+  const {res, hz, tf} = last, n = res.length;
+  if (!n) { $('fxSum').innerHTML = ''; msg('비슷한 구간을 찾지 못했어요.'); return; }
+  const avg = k => res.reduce((a, r) => a + r[k], 0) / n;
+  const ups = res.filter(r => r.end > 0).length;
+  const hrs = hz * api.TF_MS[tf] / 36e5;
+  $('fxSum').innerHTML = `<div class="sum">이후 ${hz}봉 (${hrs >= 48 ? (hrs / 24).toFixed(1) + '일' : hrs.toFixed(hrs < 10 ? 1 : 0) + '시간'}) 동안 상위 ${n}개 평균<br>
+    최대 상승 <b class="up">${pct(avg('up'))}</b> · 최대 하락 <b class="dn">${pct(avg('dn'))}</b><br>
+    마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <span style="color:var(--mute)">거리 ${r.d.toFixed(3)}</span><br>
+    최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}</div>`).join('');
+}
+$('fxList').addEventListener('click', e => { const m = e.target.closest('.m'); if (m) select(+m.dataset.i); });
+
+// ---------- 결과 미니 차트 ----------
+let mini = null, miniR = null;
+function hideMini() { $('fxMini').style.display = $('fxMiniR').style.display = 'none'; }
+function select(i) {
+  if (!last || !last.res[i]) return;
+  selIdx = i;
+  document.querySelectorAll('#fx .m').forEach(m => m.classList.toggle('on', +m.dataset.i === i));
+  const {H, win, hz, ma, rsi} = last, e = last.res[i].e, s = e - win + 1, t = e + hz;
+  $('fxMini').style.display = $('fxMiniR').style.display = 'block';
+  const opt = {
+    layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 11},
+    grid: {vertLines: {visible: false}, horzLines: {color: '#1a1e27'}},
+    rightPriceScale: {borderColor: '#262b36', minimumWidth: 64}, timeScale: {borderColor: '#262b36', timeVisible: true},
+    localization: {priceFormatter: p => fmt(p, 0)}, autoSize: true, handleScroll: true, handleScale: true,
+  };
+  if (!mini) {
+    mini = LightweightCharts.createChart($('fxMini'), opt);
+    miniR = LightweightCharts.createChart($('fxMiniR'), {...opt, localization: {priceFormatter: p => p.toFixed(0)}, timeScale: {visible: false}});
+    mini.c = mini.addCandlestickSeries({borderVisible: false});
+    mini.m = ['#26c6da', '#ffffff', '#ab47bc'].map((c, k) => mini.addLineSeries({color: c, lineWidth: k ? 2 : 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
+    miniR.r = miniR.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false});
+    [70, 30].forEach(p => miniR.r.createPriceLine({price: p, color: '#787b86', lineWidth: 1, lineStyle: 2, axisLabelVisible: false}));
+    miniR.r.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 100}})});
+    let sy = false;
+    const lk = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (sy || !r) return; sy = true; b.timeScale().setVisibleLogicalRange(r); sy = false; });
+    lk(mini, miniR); lk(miniR, mini);
+  }
+  const tt = k => api.t2c(H.t[k]), C = [], M = [[], [], []], RS = [];
+  for (let k = s; k <= t; k++) {
+    const fut = k > e, up = H.c[k] >= H.o[k];
+    const col = fut ? (up ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)') : (up ? '#26a69a' : '#ef5350');
+    C.push({time: tt(k), open: H.o[k], high: H.h[k], low: H.l[k], close: H.c[k], color: col, wickColor: col});
+    ma.forEach((a, j) => M[j].push({time: tt(k), value: a[k]}));
+    RS.push({time: tt(k), value: rsi[k]});
+  }
+  mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
+  mini.c.setMarkers([{time: tt(e), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}]);
+  mini.timeScale().fitContent(); miniR.timeScale().fitContent();
+}
+
+// ---------- 메인 차트에 예상 흐름 겹쳐 보기 ----------
+api.addOverlay((cx, g) => {
+  if (!last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
+  const {H, qe, hz} = last, e = last.res[selIdx].e, k = H.c[qe] / H.c[e], t0 = H.t[qe], TF = g.TF_MS[g.tf];
+  const w = Math.max(1, g.barSpacing * 0.6);
+  for (let j = 1; j <= hz; j++) {
+    const i = e + j, t = t0 + j * TF;
+    const O = g.toXY({t, p: H.o[i] * k}), C = g.toXY({t, p: H.c[i] * k}), Hh = g.toXY({t, p: H.h[i] * k}), L = g.toXY({t, p: H.l[i] * k});
+    if (!O || !C || !Hh || !L) continue;
+    const col = H.c[i] >= H.o[i] ? 'rgba(38,166,154,.4)' : 'rgba(239,83,80,.4)';
+    cx.strokeStyle = col; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(O.x, Hh.y); cx.lineTo(O.x, L.y); cx.stroke();
+    cx.fillStyle = col; cx.fillRect(O.x - w / 2, Math.min(O.y, C.y), w, Math.max(1, Math.abs(C.y - O.y)));
+  }
+  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([5, 3]); cx.beginPath();
+  for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, p: H.c[e + j] * k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
+  cx.stroke(); cx.setLineDash([]);
+  const E = g.toXY({t: t0 + hz * TF, p: H.c[e + hz] * k});
+  if (E) { cx.fillStyle = '#f0b90b'; cx.font = '12px sans-serif'; cx.fillText(`#${selIdx + 1} 흐름`, E.x + 6, E.y); }
+});
+}
