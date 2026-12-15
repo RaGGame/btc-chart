@@ -647,13 +647,11 @@ function hiLo() { // 화면에 보이는 구간의 고점·저점
     cx.fillStyle = '#2a2f3a'; cx.fillRect(x, y - 9, w, 18); cx.fillStyle = '#e6e8ee'; cx.fillText(txt, x + 5, y + 4);
   });
 }
-function countdownTag() { // 가격 축의 현재가 아래 남은 시간 (현재가가 화면 밖이면 축 위/아래 끝에 붙여서 표시)
+function countdownTag() { // 가격 축의 현재가 아래 남은 시간 + 차트를 왼쪽으로 당겨 마지막 봉이 안 보이면 그 위에 현재가
   const b = live[live.length - 1]; if (!b) return;
-  let y = yOf(b.close); if (y == null) return;
-  const paneH = cv.clientHeight - main.timeScale().height(), top = 10, bot = paneH - 28;
+  const y = yOf(b.close); if (y == null) return;
   const vr = main.timeScale().getVisibleLogicalRange();
-  const out = mode !== 'live' || y < top || y > bot || (vr && vr.to < live.length - 1); // 마지막 봉이 화면 밖이면 라이브러리가 현재가 라벨을 안 그림
-  if (y < top) y = top; else if (y > bot) y = bot;
+  const out = vr && vr.to < live.length - 1; // 이때 라이브러리는 현재가 라벨을 안 그림
   if (out) { // 라이브러리 라벨이 안 보이는 경우 직접 가격 라벨
     const x = plotW() + 1, w = main.priceScale('right').width() - 2;
     cx.fillStyle = b.close >= b.open ? '#26a69a' : '#ef5350'; cx.fillRect(x, y - 9, w, 19);
@@ -667,7 +665,7 @@ function countdownTag() { // 가격 축의 현재가 아래 남은 시간 (현�
 function frame() {
   cx.clearRect(0, 0, cv.width, cv.height);
   if (bars.length) {
-    countdownTag();
+    if (mode === 'live') countdownTag();
     cx.save(); cx.beginPath(); cx.rect(0, 0, plotW(), cv.height); cx.clip();
     if (cfg.hl) hiLo();
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
