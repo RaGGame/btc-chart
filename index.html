@@ -47,7 +47,7 @@ main{flex:1;display:flex;min-height:0}
 .lg span{margin-right:10px}
 #histBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:13;display:none;align-items:center;gap:10px;background:rgba(240,185,11,.95);color:#111;border-radius:6px;padding:4px 6px 4px 12px;font-size:13px;font-weight:600}
 #histBar .btn{color:#111;background:rgba(0,0,0,.12);min-height:28px}
-#txtIn{position:absolute;z-index:15;display:none;background:var(--panel);border:1px solid var(--acc);color:var(--ink);padding:4px 6px;font-size:14px;width:180px}
+#txtIn{position:absolute;z-index:15;display:none;background:var(--panel);border:1px solid var(--acc);color:var(--ink);padding:4px 6px;font-size:14px;width:220px;resize:none;overflow:hidden;line-height:18px;font-family:inherit}
 footer{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:3px 10px;border-top:1px solid var(--line);background:var(--panel);font-size:12px}
 footer .btn{min-height:28px;padding:3px 8px}
 footer input[type=date]{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:3px 6px;color-scheme:dark}
@@ -117,7 +117,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-act="clear" title="그림 전체 삭제"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </div>
   <div class="charts">
-    <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
+    <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><textarea id="txtIn" rows="1" placeholder="Enter 저장 · Shift+Enter 줄바꿈"></textarea></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div><canvas id="drawR"></canvas></div>
   </div>
   <aside id="side" class="open"><div id="fractalOut"></div></aside>
@@ -603,8 +603,9 @@ function drawOne(d, hi) {
     zoneBand(d.a.t, d.b.t);
   } else if (d.type === 'text') {
     const A = toXY(d.a); if (!A) return;
-    cx.font = '14px "Segoe UI","Malgun Gothic",sans-serif'; cx.fillStyle = c; cx.fillText(d.s, A.x, A.y);
-    if (hi) { const w = cx.measureText(d.s).width; cx.strokeStyle = '#f0b90b'; cx.lineWidth = 1; cx.strokeRect(A.x - 3, A.y - 16, w + 6, 21); }
+    cx.font = '14px "Segoe UI","Malgun Gothic",sans-serif'; cx.fillStyle = c;
+    const ls = String(d.s).split('\n'); ls.forEach((t, k) => cx.fillText(t, A.x, A.y + k * 18));
+    if (hi) { const w = Math.max(...ls.map(t => cx.measureText(t).width)); cx.strokeStyle = '#f0b90b'; cx.lineWidth = 1; cx.strokeRect(A.x - 3, A.y - 16, w + 6, 21 + (ls.length - 1) * 18); }
   }
 }
 function zoneBand(t1, t2) {
@@ -694,7 +695,7 @@ function hit(P) {
     else if (d.type === 'fib') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) - 4) dist = Math.min(...FIB.map(f => Math.abs(P.y - (yOf(d.b.p - (d.b.p - d.a.p) * f) ?? -1e9)))); }
     else if (d.type === 'range') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) && P.x <= Math.max(A.x, B.x) && P.y >= Math.min(A.y, B.y) && P.y <= Math.max(A.y, B.y)) dist = 0; }
     else if (d.type === 'brush') { const Q = d.pts.map(toXY).filter(Boolean); for (let i = 1; i < Q.length; i++) dist = Math.min(dist, segDist(P, Q[i - 1], Q[i])); }
-    else if (d.type === 'text') { const A = toXY(d.a); if (A) { cx.font = '14px sans-serif'; const w = cx.measureText(d.s).width; if (P.x >= A.x - 3 && P.x <= A.x + w + 3 && P.y >= A.y - 16 && P.y <= A.y + 5) dist = 0; } }
+    else if (d.type === 'text') { const A = toXY(d.a); if (A) { cx.font = '14px sans-serif'; const ls = String(d.s).split('\n'), w = Math.max(...ls.map(t => cx.measureText(t).width)); if (P.x >= A.x - 3 && P.x <= A.x + w + 3 && P.y >= A.y - 16 && P.y <= A.y + 5 + (ls.length - 1) * 18) dist = 0; } }
     if (dist < 7) return d;
   }
   return null;
@@ -732,7 +733,7 @@ cv.addEventListener('pointerdown', e => {
   else if (tool === 'text') {
     const L = local(e), inp = $('txtIn');
     inp.style.left = L.x + 'px'; inp.style.top = (L.y - 14) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
-    setTimeout(() => inp.focus(), 0);
+    setTimeout(() => { fitTxt(); inp.focus(); }, 0);
   } else if (['line', 'ray', 'fib', 'range', 'zone'].includes(tool)) {
     if (!temp) temp = {type: tool, a: p, b: p};
     else { temp.b = p; finish(temp); }
@@ -782,18 +783,22 @@ cv.addEventListener('pointerup', () => {
 });
 $('txtIn').addEventListener('keydown', e => {
   const inp = e.target;
-  if (e.key === 'Enter') {
-    const v = inp.value.trim();
+  if (e.key === 'Enter' && !e.shiftKey) { // Shift+Enter는 줄바꿈
+    e.preventDefault();
+    if (inp.style.display === 'none') return; // 한글 입력 중 Enter가 두 번 들어오는 경우
+    const v = inp.value.replace(/^\s*\n|\s+$/g, '');
     if (inp.dataset.edit) { // 기존 텍스트 수정 (비우면 삭제)
       const k = drawings.findIndex(d => String(d.id) === inp.dataset.edit);
       if (k >= 0) { if (v) drawings[k].s = v; else drawings.splice(k, 1); save(); }
       inp.dataset.edit = '';
     } else if (v) finish({type: 'text', a: {t: +inp.dataset.t, p: +inp.dataset.p}, s: v});
-    inp.style.display = 'none';
+    inp.style.display = 'none'; inp.value = '';
   }
   if (e.key === 'Escape') { inp.style.display = 'none'; setTool('cursor'); }
   e.stopPropagation();
 });
+const fitTxt = () => { const t = $('txtIn'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+$('txtIn').addEventListener('input', fitTxt);
 // 텍스트 더블클릭하면 수정
 $('main').addEventListener('dblclick', e => {
   if (tool !== 'cursor' || tog.lock || e.target === $('txtIn')) return;
@@ -803,7 +808,7 @@ $('main').addEventListener('dblclick', e => {
   drag = null; $('main').style.cursor = '';
   inp.style.left = A.x + 'px'; inp.style.top = (A.y - 20) + 'px'; inp.style.display = 'block';
   inp.value = d.s; inp.dataset.edit = String(d.id);
-  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  setTimeout(() => { fitTxt(); inp.focus(); inp.select(); }, 0);
   e.preventDefault(); e.stopPropagation();
 }, true);
 $('txtIn').addEventListener('blur', e => { e.target.style.display = 'none'; if (tool === 'text' && !tog.keep) setTool('cursor'); });
@@ -876,7 +881,7 @@ function syncZoneBtn() { const z = document.querySelector('#tools [data-tool=zon
 function syncTog() { document.querySelectorAll('#tools [data-tog]').forEach(b => b.classList.toggle('on', !!tog[b.dataset.tog])); }
 function delSel() { if (sel == null || tog.lock) return; drawings = drawings.filter(d => d.id !== sel); sel = null; save(); }
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (e.key === 'Escape') { setTool('cursor'); ruler = null; measuring = false; sel = null; }
   if (e.key === 'Delete' || e.key === 'Backspace') delSel();
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
