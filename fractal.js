@@ -62,6 +62,7 @@ $('fxRecent').addEventListener('click', () => { if (api.mode !== 'live') api.sho
   api.zone = {a: b[b.length - n].time, b: b[b.length - 1].time};
   run();
 });
+api.onFractalOff(() => { runId++; if (worker) worker.terminate(); worker = null; last = null; prog(null); msg(''); $('fxSum').innerHTML = ''; $('fxList').innerHTML = ''; hideMini(); });
 api.onZone(() => { openPanel(); run(); });
 $('fxHz').addEventListener('change', () => { if (api.zone && last) run(); });
 
@@ -210,6 +211,7 @@ function compute(job) {
 let last = null, selIdx = 0, runId = 0;
 async function run() {
   const z = api.zone; if (!z) return;
+  api.refreshZone && api.refreshZone();
   const tf = api.timeframe, my = ++runId, TF = api.TF_MS[tf];
   $('fxSum').innerHTML = ''; $('fxList').innerHTML = ''; hideMini(); last = null;
   prog(0); msg('과거 데이터 준비 중…');
