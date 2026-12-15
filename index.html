@@ -294,9 +294,11 @@ const idxOfTime = t => { // 이진 탐색
   return -1;
 };
 // 차트와 RSI 십자선 연동
-let xSync = false;
+let xSync = false, ghostX = null;
 const onMove = (other, otherSeries, val) => p => {
   if (xSync) return;
+  // 마지막 봉 오른쪽(예상 흐름 영역)은 봉이 없어서 반대쪽 칸에 세로선을 직접 그림
+  ghostX = p && p.point && (!p.time || idxOfTime(p.time) < 0) && p.point.x < main.timeScale().width() ? {x: p.point.x, pane: other === main ? 'main' : 'rsi'} : null;
   if (!p || !p.time) { hoverIdx = null; legend(); xSync = true; other.clearCrosshairPosition(); xSync = false; return; }
   const i = idxOfTime(p.time); hoverIdx = i < 0 ? null : i; legend(hoverIdx);
   const v = i < 0 ? null : val(i);
@@ -623,9 +625,11 @@ function frame() {
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
     if (temp) drawOne(temp, false);
     if (api.zone && mode === 'live') zoneBand(api.zone.a, api.zone.b);
+    if (ghostX && ghostX.pane === 'main') { cx.strokeStyle = '#758696'; cx.lineWidth = 1; cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(ghostX.x, 0); cx.lineTo(ghostX.x, cv.height); cx.stroke(); cx.setLineDash([]); }
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, rsi: ind.rsi, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
+      if (ghostX && ghostX.pane === 'rsi') { cxR.strokeStyle = '#758696'; cxR.lineWidth = 1; cxR.setLineDash([4, 4]); cxR.beginPath(); cxR.moveTo(ghostX.x, 0); cxR.lineTo(ghostX.x, cvR.height); cxR.stroke(); cxR.setLineDash([]); }
       // 프랙탈 구간: RSI 칸에도 같은 노란 영역
       const zr = temp && temp.type === 'zone' ? [temp.a.t, temp.b.t] : api.zone && mode === 'live' ? [api.zone.a, api.zone.b] : null;
       if (zr) {
@@ -835,6 +839,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=19"></script>
+<script src="fractal.js?v=20"></script>
 </body>
 </html>
