@@ -32,7 +32,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 1
 .menu h4{margin:6px 4px 2px;font-size:12px;color:var(--mute);font-weight:500}
 .dd{position:relative}
 main{flex:1;display:flex;min-height:0}
-.tools{width:46px;flex:none;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow-y:auto}
+.tools{scrollbar-width:none;width:46px;flex:none;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow-y:auto}
 .tools button{width:36px;height:36px;flex:none;border:0;border-radius:4px;background:transparent;color:var(--mute);cursor:pointer;display:grid;place-items:center;padding:0}
 .tools button:hover{color:var(--ink);background:var(--hov)}
 .tools button.on{color:var(--acc);background:var(--hov)}
@@ -45,6 +45,8 @@ main{flex:1;display:flex;min-height:0}
 #draw.act{pointer-events:auto;cursor:crosshair}
 .lg{position:absolute;left:10px;top:6px;z-index:11;font-size:12px;pointer-events:none;font-variant-numeric:tabular-nums;line-height:1.65}
 .lg span{margin-right:10px}
+#histBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:13;display:none;align-items:center;gap:10px;background:rgba(240,185,11,.95);color:#111;border-radius:6px;padding:4px 6px 4px 12px;font-size:13px;font-weight:600}
+#histBar .btn{color:#111;background:rgba(0,0,0,.12);min-height:28px}
 #txtIn{position:absolute;z-index:15;display:none;background:var(--panel);border:1px solid var(--acc);color:var(--ink);padding:4px 6px;font-size:14px;width:180px}
 footer{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:3px 10px;border-top:1px solid var(--line);background:var(--panel);font-size:12px}
 footer .btn{min-height:28px;padding:3px 8px}
@@ -58,12 +60,6 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
 </head>
 <body>
 <header>
-  <div class="sym">BTCUSDT.P<small>바이낸스 선물 · 무기한</small></div>
-  <div class="px" id="px">—</div>
-  <div class="num" id="chg">—</div>
-  <div class="stat">24h 고가<b id="hi">—</b></div>
-  <div class="stat">24h 저가<b id="lo">—</b></div>
-  <div class="stat v24">24h 거래량<b id="vol">—</b></div>
   <div class="grp" id="tfs"></div>
   <div class="sep"></div>
   <div class="dd"><button class="btn" id="typeBtn">캔들</button>
@@ -85,6 +81,13 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
       <label><input type="checkbox" data-ind="rsi"> RSI 14</label>
       <label><input type="checkbox" data-ind="hl"> 화면 고점·저점 표시</label>
     </div></div>
+  <div class="sep"></div>
+  <div class="sym">BTCUSDT.P<small>바이낸스 선물 · 무기한</small></div>
+  <div class="px" id="px">—</div>
+  <div class="num" id="chg">—</div>
+  <div class="stat">24h 고가<b id="hi">—</b></div>
+  <div class="stat">24h 저가<b id="lo">—</b></div>
+  <div class="stat v24">24h 거래량<b id="vol">—</b></div>
   <div class="right stat">봉 마감까지<b id="cd">—</b></div>
   <button class="btn" id="fbtn">유사 프랙탈</button>
   <div class="st" id="st"><i></i><span>연결 중</span></div>
@@ -114,7 +117,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <button data-act="clear" title="그림 전체 삭제"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </div>
   <div class="charts">
-    <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
+    <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div></div>
   </div>
   <aside id="side"><div id="fractalOut"></div></aside>
@@ -158,7 +161,7 @@ const c2t = c => (c - TZ) * 1000;
 let tf = store.get('tf', '15m'); if (!TF_MS[tf]) tf = '15m';
 let ctype = store.get('ctype', 'candle');
 let cfg = Object.assign({ma0: true, ma1: true, ma2: true, mat: 'vwma', vol: true, rsi: true, hl: true}, store.get('ind', {}));
-let bars = [], ws = null, loadingOlder = false, noMore = false, wsRetry = 0, pages = 0;
+let bars = [], live = [], mode = 'live', ws = null, loadingOlder = false, noMore = false, wsRetry = 0, pages = 0;
 
 // ---------- charts ----------
 const base = {
@@ -274,13 +277,13 @@ function legend(idx) {
   const i = idx == null ? bars.length - 1 : idx, b = bars[i], o = ohlc(i);
   const col = o.close >= o.open ? 'var(--up)' : 'var(--dn)';
   const ch = (b.close - b.open) / b.open * 100;
-  const buy = b.buy || 0, sell = Math.max(b.volume - buy, 0);
+  const hasBuy = b.buy != null && !isNaN(b.buy), buy = b.buy || 0, sell = Math.max(b.volume - buy, 0);
   const tfl = TFS.find(x => x[0] === tf)[1];
   $('lgMain').innerHTML =
     `<div><span style="color:var(--mute)">BTCUSDT.P · ${tfl} · 바이낸스</span>` +
     ['시', '고', '저', '종'].map((k, j) => `<span>${k} <b style="color:${col}">${fmt([o.open, o.high, o.low, o.close][j])}</b></span>`).join('') +
     `<span style="color:${col}">${ch >= 0 ? '+' : ''}${fmt(b.close - b.open)} (${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%)</span></div>` +
-    (cfg.vol ? `<div><span style="color:var(--mute)">거래량 <b style="color:var(--ink)">${fmt(b.volume, 2)}</b></span><span style="color:var(--up)">매수 ${fmt(buy, 2)}</span><span style="color:var(--dn)">매도 ${fmt(sell, 2)}</span></div>` : '') +
+    (cfg.vol ? `<div><span style="color:var(--mute)">거래량 <b style="color:var(--ink)">${fmt(b.volume, 2)}</b></span>${hasBuy ? `<span style="color:var(--up)">매수 ${fmt(buy, 2)}</span><span style="color:var(--dn)">매도 ${fmt(sell, 2)}</span>` : ''}</div>` : '') +
     `<div><span style="color:var(--mute)">${cfg.mat.toUpperCase()} 20 100 200</span>${MA_CFG.map(([n, c], j) => cfg['ma' + j] ? `<span style="color:${c}">${fmt(ind.ma[j][i])}</span>` : '').join('')}</div>`;
   const r = ind.rsi[i];
   $('lgRsi').innerHTML = `<span style="color:var(--mute)">RSI ${RSI_LEN}</span><span style="color:#b388ff">${r == null ? '—' : r.toFixed(2)}</span>`;
@@ -290,11 +293,19 @@ const idxOfTime = t => { // 이진 탐색
   while (lo <= hi) { const m = (lo + hi) >> 1, x = t2c(bars[m].time); if (x === t) return m; x < t ? lo = m + 1 : hi = m - 1; }
   return -1;
 };
-const onMove = p => {
-  if (!p || !p.time) { hoverIdx = null; return legend(); }
+// 차트와 RSI 십자선 연동
+let xSync = false;
+const onMove = (other, otherSeries, val) => p => {
+  if (xSync) return;
+  if (!p || !p.time) { hoverIdx = null; legend(); xSync = true; other.clearCrosshairPosition(); xSync = false; return; }
   const i = idxOfTime(p.time); hoverIdx = i < 0 ? null : i; legend(hoverIdx);
+  const v = i < 0 ? null : val(i);
+  xSync = true;
+  if (v == null) other.clearCrosshairPosition(); else other.setCrosshairPosition(v, p.time, otherSeries());
+  xSync = false;
 };
-main.subscribeCrosshairMove(onMove); rsiChart.subscribeCrosshairMove(onMove);
+main.subscribeCrosshairMove(onMove(rsiChart, () => rsiS, i => ind.rsi[i]));
+rsiChart.subscribeCrosshairMove(onMove(main, prim, i => bars[i].close));
 
 // ---------- data ----------
 const parse = k => ({time: k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], buy: +k[9]});
@@ -305,27 +316,27 @@ async function klines(params) {
   return (await r.json()).map(parse);
 }
 async function load() {
-  status('', '불러오는 중'); noMore = false; pages = 0; bars = [];
+  status('', '불러오는 중'); noMore = false; pages = 0; bars = live = []; setMode('live', true);
   const myTf = tf;
   let data;
   try { data = await klines({}); } catch (e) {
     status('err', '데이터 연결 실패'); $('lgMain').textContent = '바이낸스 API에 연결하지 못했습니다: ' + e.message; return;
   }
   if (myTf !== tf) return;
-  bars = data; renderAll();
+  bars = live = data; renderAll();
   main.timeScale().setVisibleLogicalRange({from: bars.length - 150, to: bars.length + 8});
   $('px').textContent = fmt(bars[bars.length - 1].close);
   connect();
 }
 async function loadOlder() { // 앞쪽에 1500봉 추가. 추가된 개수 반환
-  if (loadingOlder || noMore || !bars.length || pages >= MAX_PAGES) return 0;
+  if (mode !== 'live' || loadingOlder || noMore || !bars.length || pages >= MAX_PAGES) return 0;
   loadingOlder = true; const myTf = tf;
   try {
     const older = (await klines({endTime: bars[0].time - 1})).filter(b => b.time < bars[0].time);
     if (myTf !== tf) return 0;
     if (!older.length) { noMore = true; return 0; }
     const r = main.timeScale().getVisibleLogicalRange();
-    bars = older.concat(bars); pages++;
+    bars = live = older.concat(bars); pages++;
     renderAll();
     if (r) main.timeScale().setVisibleLogicalRange({from: r.from + older.length, to: r.to + older.length});
     return older.length;
@@ -356,22 +367,37 @@ function connect() {
     if (m.data.e !== 'kline') return;
     const k = m.data.k;
     const b = {time: k.t, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v, buy: +k.V};
-    const last = bars[bars.length - 1];
-    if (last && last.time === b.time) bars[bars.length - 1] = b;
-    else if (!last || b.time > last.time) bars.push(b);
+    const last = live[live.length - 1];
+    if (last && last.time === b.time) live[live.length - 1] = b;
+    else if (!last || b.time > last.time) live.push(b);
     else return;
-    renderLast();
+    if (mode === 'live') renderLast();
+    else { $('px').textContent = fmt(b.close); document.title = fmt(b.close) + ' · BTCUSDT.P'; }
     hooks.forEach(f => { try { f(api) } catch (e) {} });
   };
   ws.onclose = () => { status('err', '재연결 중'); setTimeout(() => myTf === tf && connect(), Math.min(30000, 1000 * 2 ** wsRetry++)); };
 }
 function status(cls, txt) { $('st').className = 'st ' + cls; $('st').querySelector('span').textContent = txt; }
 
+// ---------- 과거 구간 보기 모드 ----------
+function setMode(m, quiet) {
+  mode = m;
+  $('histBar').style.display = m === 'hist' ? 'flex' : 'none';
+  if (m === 'live' && !quiet) { bars = live; renderAll(); main.timeScale().setVisibleLogicalRange({from: bars.length - 150, to: bars.length + 8}); }
+}
+function showHistory(arr, from, to, label) { // arr: [{time(ms),open,high,low,close,volume}]
+  if (!arr.length) return;
+  hoverIdx = null; mode = 'hist'; bars = arr; renderAll();
+  main.timeScale().setVisibleLogicalRange({from, to});
+  $('histTxt').textContent = label || '과거 구간 보기';
+  $('histBar').style.display = 'flex';
+}
+
 // ---------- header controls ----------
 $('tfs').innerHTML = TFS.map(([v, l]) => `<button class="btn${v === tf ? ' on' : ''}" data-tf="${v}">${l}</button>`).join('');
 $('tfs').addEventListener('click', e => {
   const v = e.target.dataset.tf; if (!v || v === tf) return;
-  tf = v; store.set('tf', v);
+  tf = v; store.set('tf', v); viewHooks.forEach(f => f('tf'));
   document.querySelectorAll('#tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === v));
   load();
 });
@@ -428,8 +454,8 @@ $('autoBtn').addEventListener('click', () => { main.priceScale('right').applyOpt
 function tick() {
   const now = new Date();
   $('clock').textContent = now.toLocaleTimeString('ko-KR', {hour12: false}) + ` (UTC${TZ >= 0 ? '+' : ''}${TZ / 3600})`;
-  if (bars.length) {
-    let left = Math.max(0, bars[bars.length - 1].time + TF_MS[tf] - now.getTime()) / 1000;
+  if (live.length) {
+    let left = Math.max(0, live[live.length - 1].time + TF_MS[tf] - now.getTime()) / 1000;
     const h = Math.floor(left / 3600), mi = Math.floor(left % 3600 / 60), s = Math.floor(left % 60);
     $('cd').textContent = (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(s).padStart(2, '0');
   }
@@ -573,7 +599,7 @@ function countdownTag() { // 가격 축의 현재가 아래 남은 시간
 function frame() {
   cx.clearRect(0, 0, cv.width, cv.height);
   if (bars.length) {
-    countdownTag();
+    if (mode === 'live') countdownTag();
     cx.save(); cx.beginPath(); cx.rect(0, 0, plotW(), cv.height); cx.clip();
     if (cfg.hl) hiLo();
     if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
@@ -628,6 +654,7 @@ const local = e => { const r = cv.getBoundingClientRect(); return {x: e.clientX 
 const posOf = (e, snap = true) => { const L = local(e); return L.x > plotW() ? null : toPt(L.x, L.y, snap); };
 
 cv.addEventListener('pointerdown', e => {
+  if (e.button === 2) { temp = null; setTool('cursor'); return; }
   const p = posOf(e); if (!p) return;
   down = true; try { cv.setPointerCapture(e.pointerId); } catch (er) {}
   if (tool === 'hline') finish({type: 'hline', p: p.p});
@@ -679,6 +706,37 @@ $('main').addEventListener('pointerdown', e => {
   ruler = null;
   const d = tog.lock ? null : hit(L);
   sel = d ? d.id : null;
+  if (d && e.button === 0) { startDrag(d, L); e._stop = true; stopIf(e); }
+}, true);
+// 그린 것 드래그로 옮기기 (끝점 근처를 잡으면 그 점만 이동)
+let drag = null;
+function startDrag(d, L) {
+  const p0 = toPt(L.x, L.y, false); if (!p0) return;
+  let handle = null;
+  if (d.a && d.b) {
+    const A = toXY(d.a), B = toXY(d.b);
+    if (A && Math.hypot(A.x - L.x, A.y - L.y) < 9) handle = 'a'; else if (B && Math.hypot(B.x - L.x, B.y - L.y) < 9) handle = 'b';
+  }
+  drag = {d, o: JSON.parse(JSON.stringify(d)), p0, handle};
+  $('main').style.cursor = 'grabbing';
+}
+const mv = (q, dt, dp) => ({t: q.t + dt, p: q.p + dp});
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  const L = local(e), p = toPt(L.x, L.y, !!drag.handle); if (!p) return;
+  const {d, o, p0, handle} = drag, dt = p.t - p0.t, dp = p.p - p0.p;
+  if (handle) d[handle] = p;
+  else if (d.type === 'hline') d.p = o.p + dp;
+  else if (d.type === 'hray') { d.t = o.t + dt; d.p = o.p + dp; }
+  else if (d.type === 'brush') d.pts = o.pts.map(q => mv(q, dt, dp));
+  else { if (o.a) d.a = mv(o.a, dt, dp); if (o.b) d.b = mv(o.b, dt, dp); }
+});
+addEventListener('pointerup', () => { if (drag) { drag = null; save(); $('main').style.cursor = ''; } });
+['mousedown', 'touchstart'].forEach(t => $('main').addEventListener(t, e => { if (drag) e.stopPropagation(); }, {capture: true, passive: true}));
+// 우클릭: 그리던 것 취소하고 기본 커서로
+$('main').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  temp = null; measuring = false; if (tool !== 'cursor') { ruler = null; setTool('cursor'); }
 }, true);
 $('main').addEventListener('pointermove', e => { if (measuring && ruler) { const L = local(e); const p = toPt(L.x, L.y, true); if (p) ruler.b = p; } });
 
@@ -702,7 +760,7 @@ addEventListener('keydown', e => {
 });
 
 // ---------- 확장용 API (유사 프랙탈 기능을 여기에 붙임) ----------
-const hooks = [], zoneHooks = [], overlays = [];
+const hooks = [], zoneHooks = [], overlays = [], viewHooks = [];
 const api = {
   get timeframe() { return tf; },
   getBars: () => bars.slice(),                // 캔들 (time=ms, UTC)
@@ -714,6 +772,9 @@ const api = {
   panel: $('fractalOut'),
   openPanel: () => $('side').classList.add('open'),
   onUpdate: f => hooks.push(f),
+  get mode() { return mode; },
+  showHistory, showLive: () => { setMode('live'); viewHooks.forEach(f => f('live')); },
+  onView: f => viewHooks.push(f),
   zone: null,                                 // 선택한 구간 {a, b} (ms)
   onZone: f => zoneHooks.push(f),             // 구간을 새로 선택하면 호출
   startZone: () => setTool('zone'),
@@ -723,6 +784,7 @@ const api = {
 };
 window.BTCChart = api;
 
+$('histBack').addEventListener('click', () => api.showLive());
 syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }

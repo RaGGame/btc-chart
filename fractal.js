@@ -213,14 +213,33 @@ async function run() {
   msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
   const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
   let R;
-  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP}); }
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 4}); }
   catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
   if (my !== runId) return;
   prog(null);
-  const res = R.picked.map(p => ({...p, ...outcome(H, p.e, hz, win)}));
+  // 후보 중 유사도 점수 높은 순으로 상위 TOP개
+  const res = R.picked.map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e), ...outcome(H, p.e, hz, win)}))
+    .sort((a, b) => b.score - a.score).slice(0, TOP);
   last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat};
   msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳 비교`);
   render(); select(0);
+}
+// 유사도 점수 (100점 만점) = 가격 모양 50% + RSI 30% + 변동폭 20%
+//   가격 모양: 두 구간 로그 종가의 상관계수, RSI: 100 - 평균 차이(pt)×2, 변동폭: 고저 폭 비율
+function score(H, rsi, qs, qe, e) {
+  const n = qe - qs + 1, s = e - n + 1;
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, rd = 0, qh = -Infinity, ql = Infinity, ch = -Infinity, cl = Infinity;
+  for (let j = 0; j < n; j++) {
+    const x = Math.log(H.c[qs + j]), y = Math.log(H.c[s + j]);
+    sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    rd += Math.abs(rsi[qs + j] - rsi[s + j]);
+    qh = Math.max(qh, H.h[qs + j]); ql = Math.min(ql, H.l[qs + j]); ch = Math.max(ch, H.h[s + j]); cl = Math.min(cl, H.l[s + j]);
+  }
+  const cov = sxy - sx * sy / n, vx = sxx - sx * sx / n, vy = syy - sy * sy / n;
+  const sp = Math.max(0, cov / Math.sqrt(vx * vy || 1)) * 100;
+  const sr = Math.max(0, 100 - rd / n * 2);
+  const a = Math.log(qh / ql), b = Math.log(ch / cl), sg = Math.min(a, b) / Math.max(a, b) * 100;
+  return {sp, sr, sg, score: sp * 0.5 + sr * 0.3 + sg * 0.2};
 }
 function outcome(H, e, hz, win) {
   const c0 = H.c[e]; let mx = -Infinity, mn = Infinity, im = 0, il = 0;
@@ -237,7 +256,8 @@ function render() {
   $('fxSum').innerHTML = `<div class="sum">이후 ${hz}봉 (${hrs >= 48 ? (hrs / 24).toFixed(1) + '일' : hrs.toFixed(hrs < 10 ? 1 : 0) + '시간'}) 동안 상위 ${n}개 평균<br>
     최대 상승 <b class="up">${pct(avg('up'))}</b> · 최대 하락 <b class="dn">${pct(avg('dn'))}</b><br>
     마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
-  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <span style="color:var(--mute)">거리 ${r.d.toFixed(3)}</span><br>
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+    <span style="color:var(--mute)">가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
     최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}</div>`).join('');
 }
 $('fxList').addEventListener('click', e => { const m = e.target.closest('.m'); if (m) select(+m.dataset.i); });
