@@ -626,6 +626,17 @@ function frame() {
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, rsi: ind.rsi, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
+      // 프랙탈 구간: RSI 칸에도 같은 노란 영역
+      const zr = temp && temp.type === 'zone' ? [temp.a.t, temp.b.t] : api.zone && mode === 'live' ? [api.zone.a, api.zone.b] : null;
+      if (zr) {
+        const A = toXYR({t: Math.min(...zr), v: 50}), B = toXYR({t: Math.max(...zr), v: 50});
+        if (A && B) {
+          const sp = main.timeScale().options().barSpacing / 2, x0 = A.x - sp, x1 = B.x + sp, h = cvR.height;
+          cxR.fillStyle = 'rgba(240,185,11,.10)'; cxR.fillRect(x0, 0, x1 - x0, h);
+          cxR.strokeStyle = 'rgba(240,185,11,.7)'; cxR.lineWidth = 1; cxR.setLineDash([4, 3]);
+          cxR.beginPath(); cxR.moveTo(x0, 0); cxR.lineTo(x0, h); cxR.moveTo(x1, 0); cxR.lineTo(x1, h); cxR.stroke(); cxR.setLineDash([]);
+        }
+      }
       overlaysR.forEach(f => { try { f(cxR, {toXY: toXYR, tf, TF_MS, bars, rsi: ind.rsi}) } catch (e) {} }); cxR.restore(); }
     if (ruler) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
     cx.restore();
@@ -824,6 +835,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=17"></script>
+<script src="fractal.js?v=18"></script>
 </body>
 </html>
