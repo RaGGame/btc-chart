@@ -354,8 +354,9 @@ function select(i) {
     const fut = k > e, up = H.c[k] >= H.o[k];
     const col = fut ? (up ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)') : (up ? '#26a69a' : '#ef5350');
     C.push({time: tt(k), open: H.o[k], high: H.h[k], low: H.l[k], close: H.c[k], color: col, wickColor: col});
-    ma.forEach((a, j) => M[j].push({time: tt(k), value: a[k]}));
-    RS.push({time: tt(k), value: rsi[k]});
+    const MC = ['rgba(38,198,218,.35)', 'rgba(255,255,255,.3)', 'rgba(171,71,188,.35)'];
+    ma.forEach((a, j) => M[j].push(fut ? {time: tt(k), value: a[k], color: MC[j]} : {time: tt(k), value: a[k]}));
+    RS.push(fut ? {time: tt(k), value: rsi[k], color: 'rgba(179,136,255,.35)'} : {time: tt(k), value: rsi[k]});
   }
   mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
   mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.map(x => [x.time, x.value]));
