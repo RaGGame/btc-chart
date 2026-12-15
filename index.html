@@ -48,7 +48,7 @@ main{flex:1;display:flex;min-height:0}
 #main{flex:3;min-height:0;position:relative}
 #rsi{flex:1;min-height:100px;border-top:1px solid var(--line);position:relative}
 #draw,#drawR{position:absolute;inset:0;z-index:10;pointer-events:none}
-#draw.act{pointer-events:auto;cursor:crosshair}
+#draw.act,#drawR.act{pointer-events:auto;cursor:crosshair}
 .lg{position:absolute;left:10px;top:6px;z-index:11;font-size:12px;pointer-events:none;font-variant-numeric:tabular-nums;line-height:1.65}
 .lg span{margin-right:10px}
 #histBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:13;display:none;align-items:center;gap:10px;background:rgba(240,185,11,.95);color:#111;border-radius:6px;padding:4px 6px 4px 12px;font-size:13px;font-weight:600}
@@ -492,7 +492,16 @@ function tick() {
 setInterval(tick, 1000);
 
 // ---------- 그리기 도구 ----------
-const cv = $('draw'), cx = cv.getContext('2d');
+const cv = $('draw'), cxM = cv.getContext('2d');
+// 그리기는 위 차트(main)와 RSI 칸(rsi) 둘 다 가능. PANE과 cx를 그 칸 것으로 바꿔 끼워서 같은 코드를 씀
+let cx = cxM, PANE = 'main';
+const paneS = () => PANE === 'rsi' ? rsiS : prim();
+const inPane = d => (d.pane || 'main') === PANE;
+function withPane(p, f) { const op = PANE, oc = cx; PANE = p; cx = p === 'rsi' ? cxR : cxM; try { return f(); } finally { PANE = op; cx = oc; } }
+const paneEl = () => $(PANE === 'rsi' ? 'rsi' : 'main');
+function paneOn(type, fn, opts, canvas) { // 두 칸에 같은 이벤트 처리 붙이기
+  [['main', canvas ? cv : $('main')], ['rsi', canvas ? $('drawR') : $('rsi')]].forEach(([p, el]) => el.addEventListener(type, e => withPane(p, () => fn(e)), opts));
+}
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 let tool = 'cursor', drawings = store.get('drawings', []), temp = null, ruler = null, measuring = false, sel = null, down = false;
 const tog = Object.assign({magnet: false, keep: false, lock: false, hide: false}, store.get('tog', {}));
@@ -516,12 +525,13 @@ function undoRedo(step) {
 const plotW = () => main.timeScale().width();
 // 화면 좌표 <-> (시간 ms, 가격). 시간으로 저장해서 타임프레임을 바꿔도 같은 자리에 남음
 function toPt(x, y, snap) {
-  const l = x2l(main.timeScale(), x), p = prim().coordinateToPrice(y);
+  const l = x2l(main.timeScale(), x), p = paneS().coordinateToPrice(y);
   if (l == null || p == null || !bars.length) return null;
   let q = {t: bars[0].time + l * TF_MS[tf], p};
   if (snap && tog.magnet) {
     const i = Math.round(l);
     if (bars[i]) {
+      if (PANE === 'rsi') return ind.rsi[i] == null ? q : {t: bars[i].time, p: ind.rsi[i]};
       const o = ohlc(i), c = [o.open, o.high, o.low, o.close];
       q = {t: bars[i].time, p: c.reduce((a, b) => Math.abs(b - p) < Math.abs(a - p) ? b : a)};
     }
@@ -543,10 +553,10 @@ function x2l(ts, x) {
 }
 function toXY(q) {
   if (!bars.length) return null;
-  const x = l2x(main.timeScale(), (q.t - bars[0].time) / TF_MS[tf]), y = prim().priceToCoordinate(q.p);
+  const x = l2x(main.timeScale(), (q.t - bars[0].time) / TF_MS[tf]), y = paneS().priceToCoordinate(q.p);
   return x == null || y == null ? null : {x, y};
 }
-const yOf = p => prim().priceToCoordinate(p);
+const yOf = p => paneS().priceToCoordinate(p);
 function resizeCv() {
   const r = $('main').getBoundingClientRect(), d = devicePixelRatio || 1;
   cv.width = r.width * d; cv.height = r.height * d; cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px';
@@ -707,8 +717,8 @@ function frame() {
     if (mode === 'live') countdownTag();
     cx.save(); cx.beginPath(); cx.rect(0, 0, plotW(), cv.height); cx.clip();
     if (cfg.hl) hiLo();
-    if (!tog.hide) drawings.forEach(d => drawOne(d, sel === d.id));
-    if (temp) drawOne(temp, false);
+    if (!tog.hide) drawings.forEach(d => { if (!d.pane) drawOne(d, sel === d.id); });
+    if (temp && !temp.pane) drawOne(temp, false);
     if (api.zone && mode === 'live') zoneBand(api.zone.a, api.zone.b);
     if (ghostX && (ghostX.pane === 'main' || ghostX.pane === 'both')) {
       cx.strokeStyle = '#758696'; cx.lineWidth = 1; cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(ghostX.x, 0); cx.lineTo(ghostX.x, cv.height);
@@ -738,8 +748,13 @@ function frame() {
           cxR.beginPath(); cxR.moveTo(x0, 0); cxR.lineTo(x0, h); cxR.moveTo(x1, 0); cxR.lineTo(x1, h); cxR.stroke(); cxR.setLineDash([]);
         }
       }
+      withPane('rsi', () => { // RSI 칸에 그린 것
+        if (!tog.hide) drawings.forEach(d => { if (d.pane === 'rsi') drawOne(d, sel === d.id); });
+        if (temp && temp.pane === 'rsi') drawOne(temp, false);
+        if (ruler && ruler.pane === 'rsi') { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
+      });
       overlaysR.forEach(f => { try { f(cxR, {toXY: toXYR, tf, TF_MS, bars, rsi: ind.rsi}) } catch (e) {} }); cxR.restore(); }
-    if (ruler) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
+    if (ruler && !ruler.pane) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
     cx.restore();
   }
   requestAnimationFrame(frame);
@@ -755,7 +770,7 @@ function segDist(P, A, B) {
 function hit(P) {
   if (tog.hide) return null;
   for (let k = drawings.length - 1; k >= 0; k--) {
-    const d = drawings[k]; let dist = Infinity;
+    const d = drawings[k]; let dist = Infinity; if (!inPane(d)) continue;
     if (d.type === 'line' || d.type === 'ray') { const A = toXY(d.a), B = toXY(d.b); if (A && B) dist = segDist(P, A, d.type === 'ray' ? rayEnd(A, B) : B); }
     else if (d.type === 'hline' || d.type === 'hray') { const y = yOf(d.p), x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0; if (y != null && P.x >= x0 - 4) dist = Math.abs(P.y - y); }
     else if (d.type === 'fib') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) - 4) dist = Math.min(...FIB.map(f => Math.abs(P.y - (yOf(d.b.p - (d.b.p - d.a.p) * f) ?? -1e9)))); }
@@ -771,7 +786,7 @@ function hit(P) {
 function setTool(t) {
   tool = t; temp = null;
   ruler = null;
-  cv.classList.toggle('act', t !== 'cursor');
+  cv.classList.toggle('act', t !== 'cursor'); $('drawR').classList.toggle('act', t !== 'cursor');
   if (t === 'cursor' && ghostX && ghostX.pane === 'both') ghostX = null;
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   try { syncZoneBtn(); } catch (e) {}
@@ -783,33 +798,35 @@ function finish(d) {
     zoneHooks.forEach(f => { try { f(api.zone) } catch (e) { console.error(e) } });
     return;
   }
+  if (PANE === 'rsi') d.pane = 'rsi';
   if (dstyle.c) d.c = dstyle.c; if (dstyle.w) d.w = dstyle.w; if (dstyle.ls) d.ls = dstyle.ls;
   d.id = Date.now(); drawings.push(d); save(); temp = null; sel = d.id;
   if (!tog.keep) setTool('cursor');
 }
-const local = e => { const r = cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+const local = e => { const r = (PANE === 'rsi' ? $('drawR') : cv).getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
 const posOf = (e, snap = true) => { const L = local(e); return L.x > plotW() ? null : toPt(L.x, L.y, snap); };
 
-cv.addEventListener('pointerdown', e => {
+paneOn('pointerdown', e => {
   if (e.button === 2) { temp = null; setTool('cursor'); return; }
+  if ((temp && temp.type !== 'zone' && !inPane(temp)) || (ruler && !inPane(ruler))) { temp = null; ruler = null; } // 다른 칸 클릭하면 새로 시작
   const p = posOf(e); if (!p) return;
-  down = true; try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+  down = true; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) {}
   if (tool === 'hline') finish({type: 'hline', p: p.p});
   else if (tool === 'hray') finish({type: 'hray', t: p.t, p: p.p});
-  else if (tool === 'brush') temp = {type: 'brush', pts: [posOf(e, false)]};
+  else if (tool === 'brush') temp = {type: 'brush', pts: [posOf(e, false)], pane: PANE === 'rsi' ? 'rsi' : undefined};
   else if (tool === 'ruler') { // 자: 첫 클릭 = 시작 꼭짓점, 두 번째 클릭 = 끝 꼭짓점
-    if (!ruler) ruler = {a: p, b: p};
+    if (!ruler) ruler = {a: p, b: p, pane: PANE === 'rsi' ? 'rsi' : undefined};
     else { ruler.b = p; const r = ruler; setTool('cursor'); ruler = r; }
   }
   else if (tool === 'text') { // 입력칸 글자가 저장될 글자와 같은 자리에 오게
     const L = local(e), inp = $('txtIn');
-    const A = toXY(p) || L; inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.t = p.t; inp.dataset.p = p.p;
+    const A = toXY(p) || L; inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19 + paneOff()) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.pane = PANE; inp.dataset.t = p.t; inp.dataset.p = p.p;
     setTimeout(() => { fitTxt(); inp.focus(); }, 0);
   } else if (['line', 'ray', 'fib', 'range', 'rect', 'zone'].includes(tool)) {
-    if (!temp) temp = {type: tool, a: p, b: p};
+    if (!temp) temp = {type: tool, a: p, b: p, pane: PANE === 'rsi' && tool !== 'zone' ? 'rsi' : undefined};
     else { temp.b = p; finish(temp); }
   }
-});
+}, undefined, true);
 // 그리기·프랙탈 구간 선택 대기 중에도 십자선(가격·시간)과 RSI 연동 유지
 function toolCross(e) {
   xSync = true;
@@ -818,34 +835,37 @@ function toolCross(e) {
       if (ghostX && ghostX.pane === 'both') ghostX = null;
       crossY = null; main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition(); hoverIdx = null; legend(); return;
     }
-    const L = local(e), l = main.timeScale().coordinateToLogical(L.x), pr = prim().coordinateToPrice(L.y);
+    const R = PANE === 'rsi', L = local(e), l = main.timeScale().coordinateToLogical(L.x), pr = paneS().coordinateToPrice(L.y);
     if (l == null || pr == null) return;
-    crossY = L.y;
+    crossY = R ? null : L.y;
     const i = Math.round(l);
     if (i >= 0 && i < bars.length) {
       ghostX = null;
       const tm = t2c(bars[i].time);
-      main.setCrosshairPosition(pr, tm, prim());
-      const r = ind.rsi[i];
+      main.setCrosshairPosition(R ? bars[i].close : pr, tm, prim());
+      const r = R ? pr : ind.rsi[i];
       if (r == null) rsiChart.clearCrosshairPosition(); else rsiChart.setCrosshairPosition(r, tm, rsiS);
       hoverIdx = i; legend(i);
     } else { // 마지막 봉 오른쪽(봉 없는 곳)은 직접 그림
       main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition();
-      ghostX = {x: L.x, y: L.y, p: pr, t: bars[0].time + i * TF_MS[tf], pane: 'both'};
+      ghostX = R ? {x: L.x, pane: 'both'} : {x: L.x, y: L.y, p: pr, t: bars[0].time + i * TF_MS[tf], pane: 'both'};
       hoverIdx = null; legend();
     }
   } catch (_) {} finally { xSync = false; }
 }
-cv.addEventListener('pointerleave', () => toolCross(null));
-cv.addEventListener('pointermove', e => {
+paneOn('pointerleave', () => toolCross(null), undefined, true);
+const paneOff = () => PANE === 'rsi' ? $('rsi').getBoundingClientRect().top - $('main').getBoundingClientRect().top : 0;
+paneOn('pointermove', e => {
   toolCross(e);
+  if ((temp && temp.type !== 'zone' && !inPane(temp)) || (ruler && !inPane(ruler))) return; // 다른 칸에서 시작한 건 그 칸에서만
   const p = posOf(e, tool !== 'brush'); if (!p) return;
   if (tool === 'brush' && down && temp) temp.pts.push(p);
   else if (tool === 'ruler' && ruler) ruler.b = p;
   else if (temp && temp.b) temp.b = p;
-});
-cv.addEventListener('pointerup', () => {
+}, undefined, true);
+paneOn('pointerup', () => {
   down = false;
+  if ((temp && temp.type !== 'zone' && !inPane(temp)) || (ruler && !inPane(ruler))) return;
   if (tool === 'brush' && temp) { if (temp.pts.length > 1) finish(temp); else temp = null; }
   else if (tool === 'ruler' && ruler) { // 끌어서 그린 경우엔 바로 확정
     const A = toXY(ruler.a), B = toXY(ruler.b);
@@ -855,7 +875,7 @@ cv.addEventListener('pointerup', () => {
     const A = toXY(temp.a), B = toXY(temp.b); // 드래그로 그린 경우 바로 확정
     if (A && B && Math.hypot(A.x - B.x, A.y - B.y) > 8) finish(temp);
   }
-});
+}, undefined, true);
 $('txtIn').addEventListener('keydown', e => {
   const inp = e.target;
   if (e.key === 'Enter' && !e.shiftKey) { // Shift+Enter는 줄바꿈
@@ -866,7 +886,7 @@ $('txtIn').addEventListener('keydown', e => {
       const k = drawings.findIndex(d => String(d.id) === inp.dataset.edit);
       if (k >= 0) { if (v) drawings[k].s = v; else drawings.splice(k, 1); save(); }
       inp.dataset.edit = '';
-    } else if (v) finish({type: 'text', a: {t: +inp.dataset.t, p: +inp.dataset.p}, s: v});
+    } else if (v) withPane(inp.dataset.pane || 'main', () => finish({type: 'text', a: {t: +inp.dataset.t, p: +inp.dataset.p}, s: v}));
     inp.style.display = 'none'; inp.value = '';
   }
   if (e.key === 'Escape') { inp.style.display = 'none'; setTool('cursor'); }
@@ -875,13 +895,13 @@ $('txtIn').addEventListener('keydown', e => {
 const fitTxt = () => { const t = $('txtIn'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
 $('txtIn').addEventListener('input', fitTxt);
 // 텍스트 더블클릭하면 수정
-$('main').addEventListener('dblclick', e => {
+paneOn('dblclick', e => {
   if (tool !== 'cursor' || tog.lock || e.target === $('txtIn')) return;
   const L = local(e), d = hit(L);
   if (!d || d.type !== 'text') return;
   const A = toXY(d.a), inp = $('txtIn'); if (!A) return;
-  drag = null; $('main').style.cursor = '';
-  inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19) + 'px'; inp.style.display = 'block';
+  drag = null; paneEl().style.cursor = '';
+  inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19 + paneOff()) + 'px'; inp.style.display = 'block';
   inp.value = d.s; inp.dataset.edit = String(d.id);
   setTimeout(() => { fitTxt(); inp.focus(); inp.select(); }, 0);
   e.preventDefault(); e.stopPropagation();
@@ -890,13 +910,13 @@ $('txtIn').addEventListener('blur', e => { e.target.style.display = 'none'; if (
 
 // 커서 모드: 그림 선택, Shift+클릭 측정
 const stopIf = e => { if (e._stop) { e.stopPropagation(); e.preventDefault(); } };
-$('main').addEventListener('pointerdown', e => {
+paneOn('pointerdown', e => {
   if (tool !== 'cursor' || e.target === $('txtIn')) return;
   const L = local(e);
   if (measuring) { measuring = false; e._stop = true; return stopIf(e); }
   if (e.shiftKey && L.x <= plotW()) {
     const p = toPt(L.x, L.y, true); if (!p) return;
-    ruler = {a: p, b: p}; measuring = true; e._stop = true; return stopIf(e);
+    ruler = {a: p, b: p, pane: PANE === 'rsi' ? 'rsi' : undefined}; measuring = true; e._stop = true; return stopIf(e);
   }
   ruler = null;
   const d = tog.lock ? null : hit(L);
@@ -924,12 +944,12 @@ function startDrag(d, L) {
     if (A && Math.hypot(A.x - L.x, A.y - L.y) < 9) handle = 'a'; else if (B && Math.hypot(B.x - L.x, B.y - L.y) < 9) handle = 'b';
     else if (d.type === 'rect') handle = rectEdge(d, L); // 변을 잡으면 그 변만 이동
   }
-  drag = {d, o: JSON.parse(JSON.stringify(d)), p0, handle};
-  $('main').style.cursor = 'grabbing';
+  drag = {d, o: JSON.parse(JSON.stringify(d)), p0, handle, pane: PANE};
+  paneEl().style.cursor = 'grabbing';
 }
 const mv = (q, dt, dp) => ({t: q.t + dt, p: q.p + dp});
-addEventListener('pointermove', e => {
-  if (!drag) return;
+addEventListener('pointermove', e => { if (drag) withPane(drag.pane, () => dragMove(e)); });
+function dragMove(e) {
   const L = local(e), p = toPt(L.x, L.y, !!drag.handle); if (!p) return;
   const {d, o, p0, handle} = drag, dt = p.t - p0.t, dp = p.p - p0.p;
   if (handle && handle.k) d[handle.k] = {...d[handle.k], [handle.f]: p[handle.f]};
@@ -938,11 +958,11 @@ addEventListener('pointermove', e => {
   else if (d.type === 'hray') { d.t = o.t + dt; d.p = o.p + dp; }
   else if (d.type === 'brush') d.pts = o.pts.map(q => mv(q, dt, dp));
   else { if (o.a) d.a = mv(o.a, dt, dp); if (o.b) d.b = mv(o.b, dt, dp); }
-});
-addEventListener('pointerup', () => { if (drag) { drag = null; save(); $('main').style.cursor = ''; } });
-['mousedown', 'touchstart'].forEach(t => $('main').addEventListener(t, e => { if (drag) e.stopPropagation(); }, {capture: true, passive: true}));
+}
+addEventListener('pointerup', () => { if (drag) { drag = null; save(); $('main').style.cursor = $('rsi').style.cursor = ''; } });
+['mousedown', 'touchstart'].forEach(t => ['main', 'rsi'].forEach(id => $(id).addEventListener(t, e => { if (drag) e.stopPropagation(); }, {capture: true, passive: true})));
 // 우클릭: 그리던 것 취소하고 기본 커서로
-$('main').addEventListener('contextmenu', e => {
+paneOn('contextmenu', e => {
   e.preventDefault();
   if (tool === 'cursor' && !tog.lock) { // 그린 것 위에서 우클릭하면 그 그림만 색·두께·모양 설정
     const L = local(e), d = hit(L);
@@ -951,18 +971,18 @@ $('main').addEventListener('contextmenu', e => {
   temp = null; measuring = false; if (tool !== 'cursor') { ruler = null; setTool('cursor'); }
 }, true);
 // 커서 모드에서 사각형 변 위에 올리면 크기 조절 커서
-$('main').addEventListener('pointermove', e => {
+paneOn('pointermove', e => {
   if (drag || tool !== 'cursor' || tog.lock || tog.hide) return;
   const L = local(e); let c = '';
   for (let k = drawings.length - 1; k >= 0 && !c; k--) {
-    const d = drawings[k]; if (d.type !== 'rect') continue;
+    const d = drawings[k]; if (d.type !== 'rect' || !inPane(d)) continue;
     const A = toXY(d.a), B = toXY(d.b);
     if ((A && Math.hypot(A.x - L.x, A.y - L.y) < 9) || (B && Math.hypot(B.x - L.x, B.y - L.y) < 9)) c = 'move';
     else { const h = rectEdge(d, L); if (h) c = h.f === 't' ? 'ew-resize' : 'ns-resize'; }
   }
-  $('main').style.cursor = c;
+  paneEl().style.cursor = c;
 });
-$('main').addEventListener('pointermove', e => { if (measuring && ruler) { const L = local(e); const p = toPt(L.x, L.y, true); if (p) ruler.b = p; } });
+paneOn('pointermove', e => { if (measuring && ruler && inPane(ruler)) { const L = local(e); const p = toPt(L.x, L.y, true); if (p) ruler.b = p; } });
 
 $('tools').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
