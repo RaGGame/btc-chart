@@ -318,8 +318,15 @@ api.addOverlay((cx, g) => {
   cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([5, 3]); cx.beginPath();
   for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, p: H.c[e + j] * k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke(); cx.setLineDash([]);
+  { // 오른쪽 위 고정 배지: 지금 겹쳐 보는 결과와 점수
+    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})`;
+    cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 16, x = g.plotW() - w - 8;
+    cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(x, 8, w, 24); cx.fillStyle = '#111'; cx.fillText(t, x + 8, 25);
+  }
   const E = g.toXY({t: t0 + hz * TF, p: H.c[e + hz] * k});
-  if (E) { cx.fillStyle = '#f0b90b'; cx.font = '12px sans-serif'; cx.fillText(`#${selIdx + 1} 흐름`, E.x + 6, E.y); }
+  if (E) { cx.fillStyle = '#f0b90b'; const sc = last.res[selIdx].score, t = `#${selIdx + 1} 유사도 ${sc.toFixed(0)}점`;
+    cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 12;
+    cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(E.x + 6, E.y - 11, w, 22); cx.fillStyle = '#111'; cx.fillText(t, E.x + 12, E.y + 5); }
 });
 // RSI 칸에도 그 뒤 RSI 흐름
 api.addRsiOverlay((cx, g) => {
