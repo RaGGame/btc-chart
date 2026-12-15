@@ -294,7 +294,7 @@ const idxOfTime = t => { // 이진 탐색
   return -1;
 };
 // 차트와 RSI 십자선 연동
-let xSync = false, ghostX = null;
+let xSync = false, ghostX = null, crossY = null; // crossY: 위 차트 십자선 가로선 위치
 const onMove = (other, otherSeries, val) => p => {
   if (xSync || $('draw').classList.contains('act')) return; // 그리기 도구 중엔 toolCross가 처리
   // 실시간 봉이 갱신되면 라이브러리가 십자선 이벤트를 다시 보내므로, 마우스가 올라가 있는 칸의 이벤트만 따름
@@ -307,6 +307,7 @@ const onMove = (other, otherSeries, val) => p => {
     hoverIdx = i < 0 ? null : i;
     try { legend(hoverIdx == null ? undefined : hoverIdx); } catch (e) {}
     const v = i < 0 ? null : val(i);
+    crossY = other === main ? (v == null ? null : yOf(v)) : (p && p.point ? p.point.y : null);
     if (v == null || !isFinite(v)) other.clearCrosshairPosition(); else other.setCrosshairPosition(v, p.time, otherSeries());
   } catch (e) { try { other.clearCrosshairPosition(); } catch (_) {} }
   finally { xSync = false; }
@@ -316,7 +317,7 @@ let hoverPane = null;
   $(id).addEventListener('pointerenter', () => { hoverPane = id; });
   $(id).addEventListener('pointerleave', () => {
     if (hoverPane !== id) return;
-    hoverPane = null; ghostX = null; hoverIdx = null;
+    hoverPane = null; ghostX = null; hoverIdx = null; crossY = null;
     xSync = true; try { other().clearCrosshairPosition(); legend(); } catch (e) {} finally { xSync = false; }
   });
 });
@@ -647,6 +648,7 @@ function hiLo() { // 화면에 보이는 구간의 고점·저점
     cx.fillStyle = '#2a2f3a'; cx.fillRect(x, y - 9, w, 18); cx.fillStyle = '#e6e8ee'; cx.fillText(txt, x + 5, y + 4);
   });
 }
+let crossLap = false;
 function countdownTag() { // 가격 축의 현재가 아래 남은 시간 + 차트를 왼쪽으로 당겨 마지막 봉이 안 보이면 그 위에 현재가
   const b = live[live.length - 1]; if (!b) return;
   const y = yOf(b.close); if (y == null) return;
@@ -661,6 +663,17 @@ function countdownTag() { // 가격 축의 현재가 아래 남은 시간 + 차�
   const t = $('cd').textContent, x = plotW() + 1, w = main.priceScale('right').width() - 2;
   cx.fillStyle = b.close >= b.open ? '#1b6e66' : '#9c3532'; cx.fillRect(x, y + 10, w, 17);
   cx.fillStyle = '#fff'; cx.font = FONT; cx.textAlign = 'center'; cx.fillText(t, x + w / 2, y + 23); cx.textAlign = 'left';
+  // 십자선 가격 라벨이 현재가·남은 시간 표시에 가려지면 그 아래로 내려서 다시 그림
+  const lap = crossY != null && crossY > y - 20 && crossY < y + 37;
+  if (lap !== crossLap) { crossLap = lap; main.applyOptions({crosshair: {horzLine: {labelVisible: !lap}}}); } // 겹칠 땐 원래 라벨 숨김
+  if (lap) {
+    const pr = prim().coordinateToPrice(crossY);
+    if (pr != null) {
+      const yy = y + 38;
+      cx.fillStyle = '#4c525e'; cx.fillRect(x, yy - 9, w, 19);
+      cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.fillText(fmt(pr), x + w / 2, yy + 5); cx.textAlign = 'left';
+    }
+  }
 }
 function frame() {
   cx.clearRect(0, 0, cv.width, cv.height);
@@ -775,10 +788,11 @@ function toolCross(e) {
   try {
     if (!e || !bars.length) {
       if (ghostX && ghostX.pane === 'both') ghostX = null;
-      main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition(); hoverIdx = null; legend(); return;
+      crossY = null; main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition(); hoverIdx = null; legend(); return;
     }
     const L = local(e), l = main.timeScale().coordinateToLogical(L.x), pr = prim().coordinateToPrice(L.y);
     if (l == null || pr == null) return;
+    crossY = L.y;
     const i = Math.round(l);
     if (i >= 0 && i < bars.length) {
       ghostX = null;
