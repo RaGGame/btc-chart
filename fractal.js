@@ -157,11 +157,16 @@ onmessage=e=>{
   const r=rsi(c,14);
   const F=[c,...ma].map(a=>{const o=new Float64Array(N);for(let i=0;i<N;i++)o[i]=Math.log(a[i]);return o;});
   const lh=slide(h,win,true), ll=slide(l,win,false);
-  const w=new Float64Array(win);let ws=0;for(let j=0;j<win;j++){w[j]=0.5+j/(Math.max(win-1,1));ws+=w[j];}for(let j=0;j<win;j++)w[j]/=ws/win;
+  const w=new Float64Array(win);let ws=0;for(let j=0;j<win;j++){w[j]=Math.exp(2*j/Math.max(win-1,1));ws+=w[j];}for(let j=0;j<win;j++)w[j]/=ws/win;
   const zs=(st)=>{let s=0,s2=0;for(let j=0;j<win;j++){const x=F[0][st+j];s+=x;s2+=x*x;}const mu=s/win;return [mu,Math.sqrt(Math.max(s2/win-mu*mu,0))+1e-9];};
   const [qmu,qsd]=zs(qs);
   const Q=F.map(f=>{const o=new Float64Array(win);for(let j=0;j<win;j++)o[j]=(f[qs+j]-qmu)/qsd;return o;});
   const QR=new Float64Array(win);for(let j=0;j<win;j++)QR[j]=r[qs+j];
+  // 최근 흐름: 마지막 m봉의 가격 모양(그 구간 자체로 정규화)과 RSI 방향(끝 값 기준 변화)
+  const m=Math.max(8,Math.min(win,Math.round(win*0.2)));
+  const mstat=e=>{let a=0,b=0;for(let j=e-m+1;j<=e;j++){a+=F[0][j];b+=F[0][j]*F[0][j];}const mu=a/m;return [mu,Math.sqrt(Math.max(b/m-mu*mu,0))+1e-9];};
+  const [qmm,qms]=mstat(qe), qmr=Math.max(qms,1e-3);
+  const QM=new Float64Array(m),QMR=new Float64Array(m);for(let j=0;j<m;j++){QM[j]=(F[0][qe-m+1+j]-qmm)/qmr;QMR[j]=r[qe-m+1+j]-r[qe];}
   const qrange=Math.log(lh[qe]/ll[qe]);
   const first=199+win, ends=[], dist=[];
   // 슬라이딩 합으로 각 창 평균·표준편차
@@ -173,8 +178,12 @@ onmessage=e=>{
     let dp=0,dr=0;
     for(let j=0;j<win;j++){let a=0;for(let k=0;k<4;k++){const z=(F[k][st+j]-mu)/sd-Q[k][j];a+=z*z;}dp+=a/4*w[j];const d=(r[st+j]-QR[j])/10;dr+=d*d*w[j];}
     dp/=win;dr/=win;
+    // 최근 흐름 차이 (가격 모양 + RSI 변화량 + RSI 레벨)
+    const [cm,cs]=mstat(i), cr=Math.max(cs,1e-3);let dm=0;
+    for(let j=0;j<m;j++){const k=i-m+1+j;const z=(F[0][k]-cm)/cr-QM[j];const dd=((r[k]-r[i])-QMR[j])/10;const dl=(r[k]-r[qe-m+1+j])/10;dm+=z*z+dd*dd*1.5+dl*dl*0.5;}
+    dm/=m;
     const g=Math.log(Math.log(lh[i]/ll[i])/qrange);
-    ends.push(i);dist.push(dp+dr+2*g*g);
+    ends.push(i);dist.push(dp+dr+2*g*g+2*dm);
     if((ends.length&4095)===0)postMessage({p:i/N});
   }
   const ord=ends.map((_,i)=>i).sort((a,b)=>dist[a]-dist[b]);const picked=[];
@@ -215,7 +224,7 @@ async function run() {
   msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
   const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
   let R;
-  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 4}); }
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 8}); }
   catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
   if (my !== runId) return;
   prog(null);
@@ -226,8 +235,8 @@ async function run() {
   msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳 비교`);
   render(); select(0);
 }
-// 유사도 점수 (100점 만점) = 가격 모양 50% + RSI 30% + 변동폭 20%
-//   가격 모양: 두 구간 로그 종가의 상관계수, RSI: 100 - 평균 차이(pt)×2, 변동폭: 고저 폭 비율
+// 유사도 점수 (100점 만점) = 최근 흐름 40% + 가격 모양 30% + RSI 20% + 변동폭 10%
+//   가격 모양: 로그 종가 상관, RSI: 100 - 평균 차이(pt)×3, 변동폭: 고저 폭 비율, 최근 흐름: 마지막 20% 구간 가격·RSI 상관 + RSI 방향 일치
 function score(H, rsi, qs, qe, e) {
   const n = qe - qs + 1, s = e - n + 1;
   let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, rd = 0, qh = -Infinity, ql = Infinity, ch = -Infinity, cl = Infinity;
@@ -239,9 +248,23 @@ function score(H, rsi, qs, qe, e) {
   }
   const cov = sxy - sx * sy / n, vx = sxx - sx * sx / n, vy = syy - sy * sy / n;
   const sp = Math.max(0, cov / Math.sqrt(vx * vy || 1)) * 100;
-  const sr = Math.max(0, 100 - rd / n * 2);
+  const sr = Math.max(0, 100 - rd / n * 3);
   const a = Math.log(qh / ql), b = Math.log(ch / cl), sg = Math.min(a, b) / Math.max(a, b) * 100;
-  return {sp, sr, sg, score: sp * 0.5 + sr * 0.3 + sg * 0.2};
+  // 최근 흐름: 마지막 m봉의 가격 상관 + RSI 상관 + RSI 방향(올랐나/내렸나와 그 크기)
+  const m = Math.max(8, Math.min(n, Math.round(n * 0.2)));
+  const corr = (f, g) => {
+    let a1 = 0, b1 = 0, aa = 0, bb = 0, ab = 0;
+    for (let j = 0; j < m; j++) { const x = f(j), y = g(j); a1 += x; b1 += y; aa += x * x; bb += y * y; ab += x * y; }
+    const cv = ab - a1 * b1 / m, v1 = aa - a1 * a1 / m, v2 = bb - b1 * b1 / m;
+    return v1 > 0 && v2 > 0 ? cv / Math.sqrt(v1 * v2) : 0;
+  };
+  const q0 = qe - m + 1, c0 = e - m + 1;
+  const cp = corr(j => Math.log(H.c[q0 + j]), j => Math.log(H.c[c0 + j]));
+  const cr = corr(j => rsi[q0 + j], j => rsi[c0 + j]);
+  const qd = rsi[qe] - rsi[q0], cd = rsi[e] - rsi[c0];
+  const dir = Math.sign(qd) === Math.sign(cd) || Math.abs(qd) < 3 && Math.abs(cd) < 3 ? Math.max(0, 1 - Math.abs(qd - cd) / 30) : 0;
+  const sm = (Math.max(0, cp) * 0.35 + Math.max(0, cr) * 0.35 + dir * 0.3) * 100;
+  return {sp, sr, sg, sm, qd, cd, score: sp * 0.3 + sr * 0.2 + sg * 0.1 + sm * 0.4};
 }
 function outcome(H, e, hz, win) {
   const c0 = H.c[e]; let mx = -Infinity, mn = Infinity, im = 0, il = 0;
@@ -259,7 +282,7 @@ function render() {
     최대 상승 <b class="up">${pct(avg('up'))}</b> · 최대 하락 <b class="dn">${pct(avg('dn'))}</b><br>
     마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
   $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
-    <span style="color:var(--mute)">가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
+    <span style="color:var(--mute)">최근 흐름 ${r.sm.toFixed(0)} · 가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
     최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}<br><button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
 }
 $('fxList').addEventListener('click', e => {
@@ -357,7 +380,7 @@ api.addOverlay((cx, g) => {
   for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, p: H.c[e + j] * k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke(); cx.setLineDash([]);
   { // 오른쪽 위 고정 배지: 지금 겹쳐 보는 결과와 점수
-    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})`;
+    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (최근 ${r.sm.toFixed(0)} · 가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})`;
     cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 16, x = g.plotW() - w - 8;
     cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(x, 8, w, 24); cx.fillStyle = '#111'; cx.fillText(t, x + 8, 25);
   }
