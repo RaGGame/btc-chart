@@ -41,7 +41,7 @@ main{flex:1;display:flex;min-height:0}
 .charts{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
 #main{flex:3;min-height:0;position:relative}
 #rsi{flex:1;min-height:100px;border-top:1px solid var(--line);position:relative}
-#draw{position:absolute;inset:0;z-index:10;pointer-events:none}
+#draw,#drawR{position:absolute;inset:0;z-index:10;pointer-events:none}
 #draw.act{pointer-events:auto;cursor:crosshair}
 .lg{position:absolute;left:10px;top:6px;z-index:11;font-size:12px;pointer-events:none;font-variant-numeric:tabular-nums;line-height:1.65}
 .lg span{margin-right:10px}
@@ -118,7 +118,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
   </div>
   <div class="charts">
     <div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><input id="txtIn" placeholder="텍스트 입력 후 Enter"></div>
-    <div id="rsi"><div class="lg" id="lgRsi"></div></div>
+    <div id="rsi"><div class="lg" id="lgRsi"></div><canvas id="drawR"></canvas></div>
   </div>
   <aside id="side"><div id="fractalOut"></div></aside>
 </main>
@@ -496,6 +496,19 @@ function resizeCv() {
   cx.setTransform(d, 0, 0, d, 0, 0);
 }
 const cvRO = new ResizeObserver(resizeCv); cvRO.observe($('main'));
+// RSI 칸 위 그리기 레이어
+const cvR = $('drawR'), cxR = cvR.getContext('2d');
+function resizeCvR() {
+  const r = $('rsi').getBoundingClientRect(), d = devicePixelRatio || 1;
+  cvR.width = r.width * d; cvR.height = r.height * d; cvR.style.width = r.width + 'px'; cvR.style.height = r.height + 'px';
+  cxR.setTransform(d, 0, 0, d, 0, 0);
+}
+const cvRRO = new ResizeObserver(resizeCvR); cvRRO.observe($('rsi'));
+const toXYR = q => { // q: {t: ms, v: RSI}
+  if (!bars.length) return null;
+  const x = rsiChart.timeScale().logicalToCoordinate((q.t - bars[0].time) / TF_MS[tf]), y = rsiS.priceToCoordinate(q.v);
+  return x == null || y == null ? null : {x, y};
+};
 
 const COL = {line: '#f0b90b', ray: '#f0b90b', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', range: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
 const FONT = '12px "Segoe UI","Malgun Gothic",sans-serif';
@@ -606,6 +619,9 @@ function frame() {
     if (temp) drawOne(temp, false);
     if (api.zone) zoneBand(api.zone.a, api.zone.b);
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
+    cxR.clearRect(0, 0, cvR.width, cvR.height);
+    if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
+      overlaysR.forEach(f => { try { f(cxR, {toXY: toXYR, tf, TF_MS}) } catch (e) {} }); cxR.restore(); }
     if (ruler) { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
     cx.restore();
   }
@@ -760,7 +776,7 @@ addEventListener('keydown', e => {
 });
 
 // ---------- 확장용 API (유사 프랙탈 기능을 여기에 붙임) ----------
-const hooks = [], zoneHooks = [], overlays = [], viewHooks = [];
+const hooks = [], zoneHooks = [], overlays = [], overlaysR = [], viewHooks = [];
 const api = {
   get timeframe() { return tf; },
   getBars: () => bars.slice(),                // 캔들 (time=ms, UTC)
@@ -778,7 +794,8 @@ const api = {
   zone: null,                                 // 선택한 구간 {a, b} (ms)
   onZone: f => zoneHooks.push(f),             // 구간을 새로 선택하면 호출
   startZone: () => setTool('zone'),
-  addOverlay: f => overlays.push(f),          // 메인 차트 위에 그리기 (cx, helpers)
+  addOverlay: f => overlays.push(f),
+  addRsiOverlay: f => overlaysR.push(f),       // RSI 칸 위에 그리기 (cx, {toXY({t, v})})          // 메인 차트 위에 그리기 (cx, helpers)
   fmt, t2c, TF_MS, tfLabel: () => TFS.find(x => x[0] === tf)[1],
   charts: {main, rsi: rsiChart, candle, rsiSeries: rsiS},
 };

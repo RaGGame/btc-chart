@@ -321,4 +321,15 @@ api.addOverlay((cx, g) => {
   const E = g.toXY({t: t0 + hz * TF, p: H.c[e + hz] * k});
   if (E) { cx.fillStyle = '#f0b90b'; cx.font = '12px sans-serif'; cx.fillText(`#${selIdx + 1} 흐름`, E.x + 6, E.y); }
 });
+// RSI 칸에도 그 뒤 RSI 흐름
+api.addRsiOverlay((cx, g) => {
+  if (api.mode !== 'live' || !last || !$('fxGhost').checked || last.tf !== g.tf || !last.res[selIdx]) return;
+  const {H, qe, hz, rsi} = last, e = last.res[selIdx].e, t0 = H.t[qe], TF = g.TF_MS[g.tf];
+  cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.setLineDash([5, 3]); cx.beginPath();
+  let first = true;
+  for (let j = 0; j <= hz; j++) { const P = g.toXY({t: t0 + j * TF, v: j ? rsi[e + j] : rsi[qe]}); if (!P) continue; first ? cx.moveTo(P.x, P.y) : cx.lineTo(P.x, P.y); first = false; }
+  cx.stroke(); cx.setLineDash([]);
+  const E = g.toXY({t: t0 + hz * TF, v: rsi[e + hz]});
+  if (E) { cx.fillStyle = '#f0b90b'; cx.font = '11px sans-serif'; cx.fillText(`#${selIdx + 1} RSI ${rsi[e + hz].toFixed(0)}`, E.x + 6, E.y + 4); }
+});
 }
