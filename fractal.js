@@ -185,11 +185,12 @@ onmessage=e=>{
     for(let k=0;k<M;k++){const a=b(k),z=Math.max(a+1,k<M-1?b(k+1):L);let hi=-Infinity,lo=Infinity,rs=0;
       for(let i=s+a;i<s+z;i++){if(h[i]>hi)hi=h[i];if(l[i]<lo)lo=l[i];rs+=r[i];}
       o[4*k]=hi;o[4*k+1]=lo;o[4*k+2]=c[s+z-1];o[4*k+3]=rs/Math.max(1,z-a);if(hi>mx)mx=hi;if(lo<mn)mn=lo;}
-    const d=mx-mn+1e-9;for(let k=0;k<M;k++){o[4*k]=(o[4*k]-mn)/d;o[4*k+1]=(o[4*k+1]-mn)/d;o[4*k+2]=(o[4*k+2]-mn)/d;}return o;}
-  const q=seg(qs,W,new Float64Array(4*M)), tmp=new Float64Array(4*M);
+    o.rg=Math.log(mx/mn);const d=mx-mn+1e-9;for(let k=0;k<M;k++){o[4*k]=(o[4*k]-mn)/d;o[4*k+1]=(o[4*k+1]-mn)/d;o[4*k+2]=(o[4*k+2]-mn)/d;}return o;}
+  const q=seg(qs,W,new Float64Array(4*M)), tmp=new Float64Array(4*M), RG=Math.log(1.5);
   const cs=[],cL=[],DP=[],DR=[];let cnt=0;
   LENS.forEach((L,li)=>{for(let e=219+L;e+hz<N;e+=stp){const s=e-L+1;if(!(e+hz<qs||s>qe+hz))continue;
-    seg(s,L,tmp);let dp=0,dr=0;
+    seg(s,L,tmp);if(Math.abs(Math.log(tmp.rg/q.rg))>RG)continue; // 흔들린 폭이 1.5배 넘게 다르면 화면에 겹쳐도 다른 그림
+    let dp=0,dr=0;
     for(let k=0;k<M;k++){const a=tmp[4*k+2]-q[4*k+2],bh=tmp[4*k]-q[4*k],bl=tmp[4*k+1]-q[4*k+1],rr=(tmp[4*k+3]-q[4*k+3])/100;dp+=wt[k]*(a*a+0.5*(bh*bh+bl*bl));dr+=wt[k]*rr*rr;}
     cs.push(s);cL.push(L);DP.push(dp/M);DR.push(dr/M);cnt++;if((cnt&16383)===0)postMessage({p:(li+e/N)/LENS.length});}});
   const med=a=>{const b=Float64Array.from(a).sort();return b.length?b[b.length>>1]||1e-12:1;}, mp=med(DP), mr=med(DR);
@@ -245,7 +246,7 @@ async function run() {
   const res = pool.slice(0, TOP);
   last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS};
   last.dist = distOf(H, pool.slice(0, 10), hz);
-  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배)에서 봉·RSI가 가장 잘 겹치는 순으로 골랐어요`);
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내)에서 봉·RSI가 가장 잘 겹치는 순으로 골랐어요`);
   render(); select(0);
 }
 // 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
