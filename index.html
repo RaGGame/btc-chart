@@ -301,6 +301,7 @@ const idxOfTime = t => { // 이진 탐색
   return -1;
 };
 // 차트와 RSI 십자선 연동
+const ghostT = x => { const l = main.timeScale().coordinateToLogical(x); return l == null || !bars.length ? null : bars[0].time + Math.round(l) * TF_MS[tf]; }; // 봉 없는 곳의 시간
 let xSync = false, ghostX = null, crossY = null; // crossY: 위 차트 십자선 가로선 위치
 const onMove = (other, otherSeries, val) => p => {
   if (xSync || $('draw').classList.contains('act')) return; // 그리기 도구 중엔 toolCross가 처리
@@ -309,7 +310,7 @@ const onMove = (other, otherSeries, val) => p => {
   xSync = true;
   try {
     // 마지막 봉 오른쪽(예상 흐름 영역)은 봉이 없어서 반대쪽 칸에 세로선을 직접 그림
-    ghostX = p && p.point && (!p.time || idxOfTime(p.time) < 0) && p.point.x < main.timeScale().width() ? {x: p.point.x, pane: other === main ? 'main' : 'rsi'} : null;
+    ghostX = p && p.point && (!p.time || idxOfTime(p.time) < 0) && p.point.x < main.timeScale().width() ? {x: p.point.x, pane: other === main ? 'main' : 'rsi', t: ghostT(p.point.x)} : null;
     const i = p && p.time ? idxOfTime(p.time) : -1;
     hoverIdx = i < 0 ? null : i;
     try { legend(hoverIdx == null ? undefined : hoverIdx); } catch (e) {}
@@ -711,6 +712,13 @@ function countdownTag() { // 가격 축의 현재가 아래 남은 시간 + 차�
     }
   }
 }
+function ghostTime(c, canvas, chart) {
+  const d = new Date(t2c(ghostX.t) * 1000), z = n => String(n).padStart(2, '0');
+  const tl = `${String(d.getUTCFullYear()).slice(2)}.${z(d.getUTCMonth() + 1)}.${z(d.getUTCDate())}` + (tf === '1d' ? '' : ` ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`);
+  c.font = FONT; c.textBaseline = 'middle';
+  const w = c.measureText(tl).width + 12, x = Math.min(Math.max(0, ghostX.x - w / 2), plotW() - w), y = canvas.clientHeight - chart.timeScale().height() / 2;
+  c.fillStyle = '#363c4e'; c.fillRect(x, y - 10, w, 20); c.fillStyle = '#fff'; c.fillText(tl, x + 6, y); c.textBaseline = 'alphabetic';
+}
 function frame() {
   cx.clearRect(0, 0, cv.width, cv.height);
   if (bars.length) {
@@ -726,16 +734,16 @@ function frame() {
       cx.stroke(); cx.setLineDash([]);
     }
     if (ghostX && ghostX.pane === 'both' && ghostX.y != null) {
-      const d = new Date(t2c(ghostX.t) * 1000), z = n => String(n).padStart(2, '0');
-      const tl = `${d.getUTCMonth() + 1}/${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`, pl = fmt(ghostX.p);
-      cx.font = '12px "Segoe UI","Malgun Gothic",sans-serif'; cx.textBaseline = 'middle';
-      const tag = (s, x, y) => { const w = cx.measureText(s).width + 10; cx.fillStyle = '#363c4e'; cx.fillRect(x, y - 10, w, 20); cx.fillStyle = '#fff'; cx.fillText(s, x + 5, y); return w; };
-      const pw = cx.measureText(pl).width + 10; tag(pl, plotW() - pw, ghostX.y);
-      const tw = cx.measureText(tl).width + 10; tag(tl, Math.min(Math.max(0, ghostX.x - tw / 2), plotW() - tw), cv.clientHeight - main.timeScale().height() / 2);
+      cx.font = FONT; cx.textBaseline = 'middle';
+      const pl = fmt(ghostX.p), pw = cx.measureText(pl).width + 10;
+      cx.fillStyle = '#363c4e'; cx.fillRect(plotW() - pw, ghostX.y - 10, pw, 20); cx.fillStyle = '#fff'; cx.fillText(pl, plotW() - pw + 5, ghostX.y);
+      cx.textBaseline = 'alphabetic';
     }
+    if (ghostX && ghostX.t != null) ghostTime(cx, cv, main); // 마지막 봉 오른쪽에서도 시간축에 날짜·시간
     overlays.forEach(f => { try { f(cx, {toXY, plotW, tf, TF_MS, bars, rsi: ind.rsi, barSpacing: main.timeScale().options().barSpacing}) } catch (e) {} });
     cxR.clearRect(0, 0, cvR.width, cvR.height);
     if (cfg.rsi) { cxR.save(); cxR.beginPath(); cxR.rect(0, 0, rsiChart.timeScale().width(), cvR.height); cxR.clip();
+      if (ghostX && ghostX.t != null) ghostTime(cxR, cvR, rsiChart);
       if (ghostX && (ghostX.pane === 'rsi' || ghostX.pane === 'both')) { cxR.strokeStyle = '#758696'; cxR.lineWidth = 1; cxR.setLineDash([4, 4]); cxR.beginPath(); cxR.moveTo(ghostX.x, 0); cxR.lineTo(ghostX.x, cvR.height); cxR.stroke(); cxR.setLineDash([]); }
       // 프랙탈 구간: RSI 칸에도 같은 노란 영역
       const zr = temp && temp.type === 'zone' ? [temp.a.t, temp.b.t] : api.zone && mode === 'live' ? [api.zone.a, api.zone.b] : null;
@@ -848,7 +856,7 @@ function toolCross(e) {
       hoverIdx = i; legend(i);
     } else { // 마지막 봉 오른쪽(봉 없는 곳)은 직접 그림
       main.clearCrosshairPosition(); rsiChart.clearCrosshairPosition();
-      ghostX = R ? {x: L.x, pane: 'both'} : {x: L.x, y: L.y, p: pr, t: bars[0].time + i * TF_MS[tf], pane: 'both'};
+      ghostX = R ? {x: L.x, pane: 'both', t: bars[0].time + i * TF_MS[tf]} : {x: L.x, y: L.y, p: pr, t: bars[0].time + i * TF_MS[tf], pane: 'both'};
       hoverIdx = null; legend();
     }
   } catch (_) {} finally { xSync = false; }
