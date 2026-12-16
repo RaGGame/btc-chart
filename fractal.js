@@ -8,6 +8,10 @@ const REST = 'https://fapi.binance.com';
 const BIN_TF = {'15m': 1, '1h': 1, '4h': 1}; // data/<tf>.bin: 2020-01부터 (int32 분, float32 시고저종량)
 const DEF_WIN = {'5m': 192, '15m': 192, '1h': 240, '4h': 120, '1d': 60};
 const TOP = 5;
+// 점수 가중치: 2021~2023 학습 / 2024~ 검증 (1시간·15분 약 3,500구간), 기준 = 찾은 과거 구간의 이후 가격·RSI 경로가 실제 이후 경로와 얼마나 비슷했나
+//   상위 5개 이후 경로 상관: 무작위 과거 구간 0.00, 이전 가중치 0.031, 아래 가중치 0.038 (차이는 작음, RSI 경로 쪽만 무작위보다 뚜렷이 비슷)
+let WT = {cp: 0.12, cr: 0.1, dir: 0.08, sp: 0.25, sr: 0.12, sg: 0.1, sc: 0.08, st: 0.15};
+let SW = {ord: 1, rord: 1, sync: 1.5, l50: 1, x7030: 1.5, endp: 0.5, reg: 1, tl: 1.5, fs: 1, mtf: 2, dwell: 1, start: 0.5};
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const fmt = api.fmt;
@@ -57,7 +61,7 @@ api.panel.innerHTML = `<div id="fx">
   <h3>유사 프랙탈</h3>
   <p>차트에서 구간을 드래그하면 2020년부터 지금까지 같은 타임프레임 전체에서 캔들·이동평균·RSI 흐름이 가장 비슷한 구간 ${TOP}개를 찾아 그 뒤 흐름을 보여줘요.</p>
   <div class="row"><button class="pb" id="fxPick">구간 선택</button><button class="sb" id="fxRecent">최근 구간으로 찾기</button></div>
-  <div class="row"><label>이후 봉 수 <input type="number" id="fxHz" min="5" max="1000"></label><label><input type="checkbox" id="fxGhost" checked> 차트에 예상 흐름 겹쳐 보기</label></div>
+  <div class="row"><label>이후 봉 수 <input type="number" id="fxHz" min="5" max="1000"></label><label><input type="checkbox" id="fxGhost" checked> 차트에 예상 흐름 겹쳐 보기</label><label><input type="checkbox" id="fxBand" checked> 상위 10개 분포 띠·목표/무효화 선</label></div>
   <div class="bar" id="fxBar"><i></i></div>
   <div class="msg" id="fxMsg"></div>
   <div id="fxSum"></div>
@@ -242,20 +246,23 @@ async function run() {
   msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
   const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
   let R;
-  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 8}); }
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 12}); }
   catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
   if (my !== runId) return;
   prog(null);
   // 후보 중 유사도 점수 높은 순으로 상위 TOP개
-  const res = R.picked.map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e), ...outcome(H, p.e, hz, win)}))
-    .sort((a, b) => b.score - a.score).slice(0, TOP);
-  last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat};
+  const QC = ctxAt(H, R.ma, qe, win), QS = struct(H, R.rsi, qs, qe);
+  const pool = R.picked.map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS), ...outcome(H, p.e, hz, win, R.rsi)}))
+    .sort((a, b) => b.score - a.score);
+  const res = pool.slice(0, TOP);
+  last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS};
+  last.dist = distOf(H, pool.slice(0, 10), hz);
   msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳 비교`);
   render(); select(0);
 }
-// 유사도 점수 (100점 만점) = 최근 흐름 40% + 가격 모양 30% + RSI 20% + 변동폭 10%
+// 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
 //   가격 모양: 로그 종가 상관, RSI: 100 - 평균 차이(pt)×3, 변동폭: 고저 폭 비율, 최근 흐름: 마지막 20% 구간 가격·RSI 상관 + RSI 방향 일치
-function score(H, rsi, qs, qe, e) {
+function score(H, rsi, qs, qe, e, ma, QC, QS) {
   const n = qe - qs + 1, s = e - n + 1;
   let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, rd = 0, qh = -Infinity, ql = Infinity, ch = -Infinity, cl = Infinity;
   for (let j = 0; j < n; j++) {
@@ -282,26 +289,223 @@ function score(H, rsi, qs, qe, e) {
   const qd = rsi[qe] - rsi[q0], cd = rsi[e] - rsi[c0];
   const dir = Math.sign(qd) === Math.sign(cd) || Math.abs(qd) < 3 && Math.abs(cd) < 3 ? Math.max(0, 1 - Math.abs(qd - cd) / 30) : 0;
   const sm = (Math.max(0, cp) * 0.35 + Math.max(0, cr) * 0.35 + dir * 0.3) * 100;
-  return {sp, sr, sg, sm, qd, cd, score: sp * 0.3 + sr * 0.2 + sg * 0.1 + sm * 0.4};
+  // 맥락(큰 흐름 위치)과 봉·RSI 구조(고저 순서·다이버전스·50선·70/30·마지막 고저)
+  const CC = ctxAt(H, ma, e, n), CS = struct(H, rsi, s, e, QS && QS.k), sc = ctxScore(QC, CC), {st, parts} = structScore(QS, CS);
+  const comp = {cp: Math.max(0, cp) * 100, cr: Math.max(0, cr) * 100, dir: dir * 100, sp, sr, sg, sc, st};
+  let score = 0; for (const k in WT) score += WT[k] * comp[k];
+  return {sp, sr, sg, sm, sc, st, parts, comp, qd, cd, ctx: CC.label, stext: structText(CS), score};
 }
-function outcome(H, e, hz, win) {
+function outcome(H, e, hz, win, rsi) {
+  return {...outcome0(H, e, hz, win), ...plan(H, rsi, e, hz)};
+}
+function outcome0(H, e, hz, win) {
   const c0 = H.c[e]; let mx = -Infinity, mn = Infinity, im = 0, il = 0;
   for (let i = e + 1; i <= e + hz; i++) { if (H.h[i] > mx) { mx = H.h[i]; im = i; } if (H.l[i] < mn) { mn = H.l[i]; il = i; } }
   let wl = Infinity; for (let i = e - win + 1; i <= e; i++) wl = Math.min(wl, H.l[i]);
   return {up: (mx / c0 - 1) * 100, dn: (mn / c0 - 1) * 100, end: (H.c[e + hz] / c0 - 1) * 100, first: im < il ? '고점 먼저' : '저점 먼저', brk: mn < wl};
 }
+// ---------- 맥락 · 봉/RSI 구조 · 체크포인트 ----------
+// 맥락: 큰 흐름에서 지금이 어디쯤인지 (긴 범위 안 위치, 200선 기울기·위아래)
+function ctxAt(H, ma, i, win) {
+  const L = Math.max(win * 4, 200), a = Math.max(0, i - L);
+  let hi = -Infinity, lo = Infinity; for (let k = a; k <= i; k++) { if (H.h[k] > hi) hi = H.h[k]; if (H.l[k] < lo) lo = H.l[k]; }
+  const c = H.c[i], m2 = ma[2][i], m2p = ma[2][Math.max(0, i - win)];
+  const pos = hi > lo ? (c - lo) / (hi - lo) : 0.5;
+  const slope = m2 && m2p ? (m2 / m2p - 1) * 100 : 0, vs = m2 ? (c / m2 - 1) * 100 : 0;
+  let label;
+  if (slope > 0 && vs > 0) label = pos > 0.8 ? '상승 추세·고점권' : '상승 추세·눌림';
+  else if (slope <= 0 && vs <= 0) label = pos < 0.25 ? '하락 추세·바닥권' : '하락 추세·반등/박스';
+  else label = vs > 0 ? '하락 둔화·200선 회복' : '상승 둔화·200선 이탈';
+  return {pos, slope, vs, label};
+}
+function ctxScore(q, c) {
+  const t = (x, k) => Math.tanh(x / k);
+  const d = 0.45 * Math.abs(q.pos - c.pos) + 0.35 * Math.abs(t(q.slope, 3) - t(c.slope, 3)) / 2 + 0.2 * Math.abs(t(q.vs, 8) - t(c.vs, 8)) / 2;
+  return Math.max(0, 100 * (1 - d * 1.6)) * (q.label === c.label ? 1 : 0.8);
+}
+// 고점·저점 찾기: 양옆 k봉보다 높은(낮은) 점, 같은 종류가 이어지면 더 극단인 것만
+function pivots(hiF, loF, s, e, k) {
+  const P = [];
+  for (let i = s + 1; i < e; i++) {
+    const l = Math.min(k, i - s), r = Math.min(k, e - i); let isH = true, isL = true;
+    for (let j = 1; j <= Math.max(l, r) && (isH || isL); j++) {
+      if (j <= l) { if (hiF(i - j) > hiF(i)) isH = false; if (loF(i - j) < loF(i)) isL = false; }
+      if (j <= r) { if (hiF(i + j) >= hiF(i)) isH = false; if (loF(i + j) <= loF(i)) isL = false; }
+    }
+    const add = (t, v) => { const p = P[P.length - 1]; if (p && p.t === t) { if (t === 'H' ? v > p.v : v < p.v) P[P.length - 1] = {i, t, v}; } else P.push({i, t, v}); };
+    if (isH) add('H', hiF(i)); if (isL) add('L', loF(i));
+  }
+  return P;
+}
+// 고점·저점마다 직전 같은 종류와 비교: HH(고점↑) LH(고점↓) HL(저점↑) LL(저점↓)
+function pivSeq(P) {
+  const out = [], lastOf = {};
+  P.forEach(p => { const q = lastOf[p.t]; if (q) out.push(p.t === 'H' ? (p.v > q.v ? 'HH' : 'LH') : (p.v > q.v ? 'HL' : 'LL')); lastOf[p.t] = p; });
+  return out;
+}
+const lastDir = (seq, t) => { for (let i = seq.length - 1; i >= 0; i--) if (seq[i][1] === t) return seq[i][0] === 'H' ? 1 : -1; return 0; };
+// 봉·RSI 구조 요약 (RSI 분석 7가지: 레짐 범위, 50선 지지·저항, 다이버전스 4종, RSI 추세선, 실패 스윙, 상위 타임프레임, 70/30 체류)
+function rsiN(c, n) { const o = new Float64Array(c.length).fill(NaN); if (c.length <= n) return o; let g = 0, l = 0; for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; d > 0 ? g += d : l -= d; } g /= n; l /= n; o[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l); for (let i = n + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } return o; }
+const HTF = 4; // 상위 타임프레임 = 4배 (15분→1시간, 1시간→4시간, 4시간→16시간), RSI 14×4로 근사
+const rsiHi = H => H.rh || (H.rh = rsiN(H.c, 14 * HTF));
+function struct(H, rsi, s, e, kq) {
+  const n = e - s + 1, k = kq || Math.max(2, Math.round(n / 15));
+  const PP = pivots(i => H.h[i], i => H.l[i], s, e, k), RP = pivots(i => rsi[i], i => rsi[i], s, e, k);
+  const ps = pivSeq(PP), rs = pivSeq(RP);
+  const pH = lastDir(ps, 'H'), pL = lastDir(ps, 'L'), rH = lastDir(rs, 'H'), rL = lastDir(rs, 'L');
+  let above = 0, cross = 0, mn = 100, mx = 0, l30 = -1, l70 = -1, d30 = 0, d70 = 0;
+  for (let i = s; i <= e; i++) { const v = rsi[i]; if (v >= 50) above++; if (i > s && (rsi[i - 1] - 50) * (v - 50) < 0) cross++; mn = Math.min(mn, v); mx = Math.max(mx, v); if (v <= 30) { l30 = i; d30++; } if (v >= 70) { l70 = i; d70++; } }
+  const z = rsi[e] >= 70 ? 3 : rsi[e] >= 50 ? 2 : rsi[e] > 30 ? 1 : 0;
+  const lp = PP[PP.length - 1], lr = RP[RP.length - 1];
+  // 1) 레짐: RSI가 노는 범위 (상승장 40~80, 하락장 20~60)
+  const reg = mn >= 38 && mx >= 62 ? 'bull' : mx <= 62 && mn <= 38 ? 'bear' : mn >= 38 && mx < 62 ? 'mid' : 'wide';
+  // 2) 50선: 마지막 50선 사건 (위로 돌파·아래로 이탈·지지 반등·저항 막힘)
+  let ev50 = '', ev50i = s;
+  for (let i = s + 1; i <= e; i++) if ((rsi[i - 1] - 50) * (rsi[i] - 50) < 0) { ev50 = rsi[i] > 50 ? 'up' : 'dn'; ev50i = i; }
+  for (let j = 0; j < RP.length - 1; j++) { const p = RP[j], q = RP[j + 1]; if (p.i < ev50i) continue;
+    if (p.t === 'L' && p.v >= 44 && p.v <= 56 && q.v > p.v + 5 && rsi[Math.max(s, p.i - k)] > p.v) { ev50 = 'sup'; ev50i = p.i; }
+    if (p.t === 'H' && p.v >= 44 && p.v <= 56 && q.v < p.v - 5 && rsi[Math.max(s, p.i - k)] < p.v) { ev50 = 'res'; ev50i = p.i; } }
+  // 3) 다이버전스 4종: 일반(반전) / 히든(추세 지속)
+  const div = pL < 0 && rL > 0 ? 'rb' : pH > 0 && rH < 0 ? 'rr' : pL > 0 && rL < 0 ? 'hb' : pH < 0 && rH > 0 ? 'hr' : '';
+  // 4) RSI 추세선: 마지막 두 고점(내려오는 선)·두 저점(올라가는 선)을 이어 지금 깨졌나
+  const tl = t => { const P = RP.filter(p => p.t === t); if (P.length < 2) return 0; const a = P[P.length - 2], b = P[P.length - 1];
+    if (t === 'H' ? b.v >= a.v : b.v <= a.v) return 0; const y = b.v + (b.v - a.v) / (b.i - a.i) * (e - b.i); return (t === 'H' ? rsi[e] > y : rsi[e] < y) ? 2 : 1; };
+  const tlH = tl('H'), tlL = tl('L');
+  // 5) 실패 스윙: 30 아래 → 반등 고점 X → 30 위에서 높은 저점 → X 돌파 (70은 반대)
+  const fsw = () => { for (let j = RP.length - 1; j >= 2; j--) { const A = RP[j - 2], X = RP[j - 1], B = RP[j];
+      if (A.t === 'L' && A.v <= 30 && X.t === 'H' && B.t === 'L' && B.v > A.v && B.v > 30) { for (let i = B.i + 1; i <= e; i++) if (rsi[i] > X.v) return 'bull'; return 'bull?'; }
+      if (A.t === 'H' && A.v >= 70 && X.t === 'L' && B.t === 'H' && B.v < A.v && B.v < 70) { for (let i = B.i + 1; i <= e; i++) if (rsi[i] < X.v) return 'bear'; return 'bear?'; } }
+    return ''; };
+  const fs = fsw();
+  // 6) 상위 타임프레임 RSI: 구역과 기울기
+  // 8) 시작점: 구간을 연 RSI 극점의 종류·깊이
+  let si = s; for (let i = s; i < s + Math.max(3, Math.round(n * 0.15)) && i <= e; i++) if (Math.abs(rsi[i] - 50) > Math.abs(rsi[si] - 50)) si = i;
+  const r0 = rsi[si];
+  const RH = rsiHi(H), hr = RH[e], hs = RH[e] - RH[Math.max(0, e - 3 * HTF)];
+  return {n, k, ps, rs, pH, pL, rH, rL, bull: div === 'rb', bear: div === 'rr', div,
+    above: above / n, cross, side: rsi[e] >= 50, z, t30: mn <= 30, t70: mx >= 70, mn, mx, reg, ev50, ev50d: (e - ev50i) / n,
+    s30: l30 < 0 ? 1 : (e - l30) / n, s70: l70 < 0 ? 1 : (e - l70) / n, d30: d30 / n, d70: d70 / n, tlH, tlL, fs, hr, hs, r0,
+    lpt: lp ? lp.t : '', lpd: lp ? (e - lp.i) / n : 1, lrt: lr ? lr.t : '', lrd: lr ? (e - lr.i) / n : 1};
+}
+const ZN = ['30 아래', '30~50', '50~70', '70 위'];
+const DIVN = {rb: '상승 다이버전스', rr: '하락 다이버전스', hb: '히든 상승 다이버전스', hr: '히든 하락 다이버전스'};
+const REGN = {bull: '상승 레짐(40~80)', bear: '하락 레짐(20~60)', mid: '중립 박스(40~60)', wide: '넓게 흔들림'};
+const EVN = {up: '50 위로 돌파', dn: '50 아래로 이탈', sup: '50 지지 반등', res: '50 저항 막힘'};
+const FSN = {bull: '바닥 실패 스윙 완성', 'bull?': '바닥 실패 스윙 진행', bear: '천장 실패 스윙 완성', 'bear?': '천장 실패 스윙 진행'};
+function structText(S) {
+  const d = (h, l) => [h > 0 ? '고점↑' : h < 0 ? '고점↓' : '', l > 0 ? '저점↑' : l < 0 ? '저점↓' : ''].filter(Boolean).join(' ') || '뚜렷한 고저 없음';
+  const tz = [S.t30 ? '30 터치' : '', S.t70 ? '70 터치' : ''].filter(Boolean).join('·');
+  const tl = [S.tlH === 2 ? 'RSI 하락 추세선 돌파' : '', S.tlL === 2 ? 'RSI 상승 추세선 이탈' : ''].filter(Boolean).join('·');
+  const x = [S.div ? DIVN[S.div] : '', REGN[S.reg], S.ev50 ? EVN[S.ev50] : '', tl, S.fs ? FSN[S.fs] : '',
+    S.hr == null || isNaN(S.hr) ? '' : `상위TF RSI ${S.hr.toFixed(0)}${S.hs > 1 ? '↑' : S.hs < -1 ? '↓' : '→'}`].filter(Boolean).join(' · ');
+  return `가격 ${d(S.pH, S.pL)} / RSI ${d(S.rH, S.rL)} · RSI 지금 ${ZN[S.z]}, 50 위 ${Math.round(S.above * 100)}%${tz ? ' · ' + tz : ''}${x ? ' · ' + x : ''}`;
+}
+// 구조 점수: 항목별 0~100점, 가중치(SW)는 과거 데이터 검증으로 정함
+function structScore(q, c) {
+  const seq = (a, b) => { const m = Math.min(4, Math.max(a.length, b.length)); if (!m) return 60; let s = 0; for (let j = 1; j <= m; j++) if (a[a.length - j] && a[a.length - j] === b[b.length - j]) s += 1 / j; let w = 0; for (let j = 1; j <= m; j++) w += 1 / j; return s / w * 100; }; // 끝쪽일수록 비중 큼
+  const eq = (a, b) => a === b ? 1 : 0, cl = x => Math.max(0, Math.min(1, x));
+  const ord = (seq(q.ps, c.ps) * 0.5 + (eq(q.pH, c.pH) + eq(q.pL, c.pL)) * 25);                       // 가격 고저 순서
+  const rord = (seq(q.rs, c.rs) * 0.5 + (eq(q.rH, c.rH) + eq(q.rL, c.rL)) * 25);                      // RSI 고저 순서
+  const har = (eq(Math.sign(q.pH) === Math.sign(q.rH), Math.sign(c.pH) === Math.sign(c.rH)) + eq(Math.sign(q.pL) === Math.sign(q.rL), Math.sign(c.pL) === Math.sign(c.rL))) / 2;
+  const dv = q.div === c.div ? 1 : !q.div || !c.div ? 0.3 : q.div[1] === c.div[1] ? 0.4 : 0; // 같은 종류 / 한쪽만 / 같은 방향 다른 종류
+  const sync = (dv * 0.6 + har * 0.4) * 100;                                                           // 3) 다이버전스
+  const l50 = ((1 - Math.abs(q.above - c.above)) * 0.3 + eq(q.side, c.side) * 0.3 + (1 - Math.abs(q.cross - c.cross) / Math.max(q.cross, c.cross, 1)) * 0.1
+    + (q.ev50 === c.ev50 ? 1 - cl(Math.abs(q.ev50d - c.ev50d) * 2) * 0.5 : (q.ev50 && c.ev50 && (q.ev50 === 'up' || q.ev50 === 'sup') === (c.ev50 === 'up' || c.ev50 === 'sup')) ? 0.4 : 0) * 0.3) * 100; // 2) 50선
+  const zz = q.z === c.z ? 1 : Math.abs(q.z - c.z) === 1 ? 0.4 : 0;
+  const x7030 = (eq(q.t30, c.t30) * 0.2 + eq(q.t70, c.t70) * 0.2 + zz * 0.35 + (1 - Math.min(1, Math.abs(q.s30 - c.s30) + Math.abs(q.s70 - c.s70))) * 0.25) * 100; // 70/30 위치
+  const endp = (eq(q.lpt, c.lpt) * 0.35 + eq(q.lrt, c.lrt) * 0.35 + (1 - Math.min(1, Math.abs(q.lpd - c.lpd) * 3)) * 0.15 + (1 - Math.min(1, Math.abs(q.lrd - c.lrd) * 3)) * 0.15) * 100; // 마지막 고저
+  const reg = (eq(q.reg, c.reg) * 0.5 + (1 - cl((Math.abs(q.mn - c.mn) + Math.abs(q.mx - c.mx)) / 40)) * 0.5) * 100; // 1) 레짐 범위
+  const tl = ((q.tlH === c.tlH ? 1 : q.tlH && c.tlH ? 0.3 : 0.5) * 0.5 + (q.tlL === c.tlL ? 1 : q.tlL && c.tlL ? 0.3 : 0.5) * 0.5) * 100; // 4) RSI 추세선
+  const fs = (q.fs === c.fs ? 1 : q.fs && c.fs && q.fs[1] === c.fs[1] ? 0.6 : !q.fs || !c.fs ? 0.3 : 0) * 100; // 5) 실패 스윙
+  const mtf = isNaN(q.hr) || isNaN(c.hr) ? 50 : ((1 - cl(Math.abs(q.hr - c.hr) / 20)) * 0.5 + eq(q.hs > 1 ? 1 : q.hs < -1 ? -1 : 0, c.hs > 1 ? 1 : c.hs < -1 ? -1 : 0) * 0.3 + eq(q.hr >= 50, c.hr >= 50) * 0.2) * 100; // 6) 상위 타임프레임
+  const dwell = (1 - cl((Math.abs(q.d70 - c.d70) + Math.abs(q.d30 - c.d30)) * 3)) * 100;              // 7) 과매수·과매도 체류
+  const z0 = v => v >= 70 ? 2 : v >= 50 ? 1 : v > 30 ? -1 : -2;
+  const start = (eq(z0(q.r0), z0(c.r0)) * 0.5 + (1 - cl(Math.abs(q.r0 - c.r0) / 20)) * 0.5) * 100; // 8) 시작 극점 종류·깊이
+  const parts = {ord, rord, sync, l50, x7030, endp, reg, tl, fs, mtf, dwell, start};
+  let st = 0, ws = 0; for (const key in SW) { st += SW[key] * parts[key]; ws += SW[key]; }
+  return {st: ws ? st / ws : 0, parts};
+}
+// 체크포인트·무효화: 그 과거 구간이 실제로 간 길로 "다음에 어디서 어떻게 반응해야 하는지"
+function plan(H, rsi, e, hz) {
+  const c0 = H.c[e], k = Math.max(2, Math.round(hz / 10));
+  const FP = pivots(i => H.h[i], i => H.l[i], e, e + hz, k);
+  const f = FP[0];
+  const cp = f ? {j: f.i - e, t: f.t, ret: (f.v / c0 - 1) * 100, r: rsi[f.i]} : null;
+  let mx = -Infinity, imx = e, mn = Infinity, imn = e;
+  for (let i = e + 1; i <= e + hz; i++) { if (H.h[i] > mx) { mx = H.h[i]; imx = i; } if (H.l[i] < mn) { mn = H.l[i]; imn = i; } }
+  const end = (H.c[e + hz] / c0 - 1) * 100, up = end >= 0;
+  let adv = up ? Infinity : -Infinity; // 유리한 끝점 가기 전 가장 불리했던 곳
+  for (let i = e + 1; i <= (up ? imx : imn); i++) adv = up ? Math.min(adv, H.l[i]) : Math.max(adv, H.h[i]);
+  const mae = isFinite(adv) ? (adv / c0 - 1) * 100 : 0;
+  const tgt = up ? (mx / c0 - 1) * 100 : (mn / c0 - 1) * 100;
+  const inv = up ? Math.min(mae, 0) * 1.25 - 0.3 : Math.max(mae, 0) * 1.25 + 0.3;
+  return {scen: up ? '상승' : '하락', cp, tgt, inv, tj: (up ? imx : imn) - e};
+}
+
+// 여러 유사 구간의 결과 분포 (점수 가중)
+function distOf(H, list, hz) {
+  const n = list.length; if (!n) return null;
+  const W = list.reduce((a, r) => a + r.score, 0) || 1;
+  const ends = list.map(r => r.end).sort((a, b) => a - b), qt = (a, p) => a[Math.min(a.length - 1, Math.max(0, Math.round((a.length - 1) * p)))];
+  const band = [];
+  for (let j = 0; j <= hz; j++) { const v = list.map(r => H.c[r.e + j] / H.c[r.e] - 1).sort((a, b) => a - b); band.push([qt(v, 0.25), qt(v, 0.5), qt(v, 0.75)]); }
+  const upN = list.filter(r => r.end > 0).length, wUp = list.filter(r => r.end > 0).reduce((a, r) => a + r.score, 0) / W * 100;
+  const maj = wUp >= 50 ? '상승' : '하락', side = list.filter(r => r.scen === maj);
+  const med = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? qt(b, 0.5) : 0; };
+  return {n, upN, wUp, med: qt(ends, 0.5), q25: qt(ends, 0.25), q75: qt(ends, 0.75),
+    avgUp: list.reduce((a, r) => a + r.up, 0) / n, avgDn: list.reduce((a, r) => a + r.dn, 0) / n,
+    hiFirst: list.filter(r => r.first === '고점 먼저').length, brk: list.filter(r => r.brk).length, band, maj,
+    tgt: med(side.map(r => r.tgt)), inv: med(side.map(r => r.inv)), sameCtx: list.filter(r => r.ctx === (last && last.QC && last.QC.label)), side: side.length};
+}
+const basePrice = () => { const b = api.getBars(), L = b[b.length - 1], {H, qe, tf} = last; return L && H.t[qe] >= L.time - api.TF_MS[tf] ? L.close : H.c[qe]; };
+const px = (p0, r) => api.fmt(p0 * (1 + r / 100));
+// 점수 항목 = 프랙탈·RSI 고수가 "이건 그때 그 그림이다"라고 판단할 때 보는 것들
+const TOPJ = [
+  ['sm', '끝 흐름', '고수는 구간의 마지막 움직임(가격·RSI가 막 오르는 중인지 꺾이는 중인지)이 같아야 같은 그림으로 봄'],
+  ['st', '구조', '고점·저점 순서, 다이버전스, 50선, 70/30 등 아래 고수 체크 항목의 종합'],
+  ['sp', '전체 모양', '구간 전체 가격 흐름의 모양이 닮았는지'],
+  ['sc', '큰 그림', '상위 흐름에서의 위치(200선 위/아래·기울기, 큰 범위의 바닥권/고점권)가 같은지. 같은 모양도 자리가 다르면 다른 심리'],
+  ['sr', 'RSI 위치', 'RSI 값 자체가 비슷한 높이에서 움직였는지'],
+  ['sg', '변동폭', '흔들림의 크기가 비슷한지. 검증에서 목표·손절 폭을 맞히는 데 가장 도움 된 항목']];
+const JUDGE = [
+  ['reg', '레짐', 'RSI가 노는 범위. 상승장은 40~80, 하락장은 20~60에서 놂. 범위가 곧 시장 심리'],
+  ['l50', '50선', 'RSI 50선을 지지로 쓰는지 저항으로 막히는지, 돌파·이탈했는지. 매수·매도 우위 전환 신호'],
+  ['sync', '다이버전스', '가격과 RSI가 같은 방향인지 엇갈리는지. 일반 다이버전스=힘 빠짐(반전), 히든 다이버전스=추세 지속'],
+  ['tl', 'RSI 추세선', 'RSI 고점끼리·저점끼리 이은 선이 깨졌는지. 가격보다 먼저 깨지는 선행 신호'],
+  ['fs', '실패 스윙', 'RSI가 30 아래 갔다가 반등 후 다시 내려와도 저점을 안 깨고 직전 반등 고점을 넘는 바닥 확인(70은 반대)'],
+  ['mtf', '상위TF', '한 단계 위 타임프레임 RSI의 높이와 방향. 위에서 방향, 아래에서 타이밍'],
+  ['dwell', '과열 체류', 'RSI가 70 위/30 아래에 얼마나 오래 머물렀나. 오래 머무는 건 힘이 세다는 뜻'],
+  ['x7030', '70/30 위치', '지금 RSI 구역과 70/30을 언제 찍고 나왔는지'],
+  ['ord', '가격 고저순서', '가격 고점·저점이 높아지는지 낮아지는지 순서'],
+  ['rord', 'RSI 고저순서', 'RSI 고점·저점 순서'],
+  ['start', '시작 극점', '구간을 연 RSI 극점(과매도 바닥·과매수 천장 등)의 종류와 깊이가 같은지. 같은 심리에서 출발했나'],
+  ['endp', '마지막 고저', '마지막으로 찍은 게 고점인지 저점인지, 얼마나 전인지']];
 function render() {
-  const {res, hz, tf} = last, n = res.length;
+  const {res, hz, tf, QC, QS, dist: D} = last, n = res.length;
   if (!n) { $('fxSum').innerHTML = ''; msg('비슷한 구간을 찾지 못했어요.'); return; }
-  const avg = k => res.reduce((a, r) => a + r[k], 0) / n;
-  const ups = res.filter(r => r.end > 0).length;
-  const hrs = hz * api.TF_MS[tf] / 36e5;
-  $('fxSum').innerHTML = `<div class="sum">이후 ${hz}봉 (${hrs >= 48 ? (hrs / 24).toFixed(1) + '일' : hrs.toFixed(hrs < 10 ? 1 : 0) + '시간'}) 동안 상위 ${n}개 평균<br>
-    최대 상승 <b class="up">${pct(avg('up'))}</b> · 최대 하락 <b class="dn">${pct(avg('dn'))}</b><br>
-    마감 <b class="${avg('end') >= 0 ? 'up' : 'dn'}">${pct(avg('end'))}</b> · 상승 마감 ${ups}/${n} · 구간 저점 이탈 ${res.filter(r => r.brk).length}/${n}</div>`;
+  const hrs = hz * api.TF_MS[tf] / 36e5, hl = hrs >= 48 ? (hrs / 24).toFixed(1) + '일' : hrs.toFixed(hrs < 10 ? 1 : 0) + '시간';
+  const p0 = basePrice(), cls = v => v >= 0 ? 'up' : 'dn';
+  const sc = D && D.sameCtx.length ? `같은 맥락(${esc(QC.label)})만 보면 ${D.sameCtx.length}개 중 상승 마감 ${D.sameCtx.filter(r => r.end > 0).length}개` : '같은 맥락인 과거 구간 없음';
+  $('fxSum').innerHTML = `<div class="sum">
+    <b>지금 구간</b> · ${esc(QC.label)} (200선 대비 ${pct(QC.vs)}, 큰 범위 안 위치 ${Math.round(QC.pos * 100)}%)<br>
+    <span style="color:var(--mute)">${esc(structText(QS))}</span>
+    ${D ? `<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">
+    <b>상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
+    상승 마감 <b class="up">${D.upN}</b> / 하락 마감 <b class="dn">${D.n - D.upN}</b> · 점수 가중 상승 확률 <b class="${cls(D.wUp - 50)}">${D.wUp.toFixed(0)}%</b><br>
+    마감 중앙값 <b class="${cls(D.med)}">${pct(D.med)}</b> (가운데 절반 ${pct(D.q25)} ~ ${pct(D.q75)}) · 평균 최대 <span class="up">${pct(D.avgUp)}</span> / <span class="dn">${pct(D.avgDn)}</span><br>
+    고점 먼저 ${D.hiFirst}/${D.n} · 구간 저점 이탈 ${D.brk}/${D.n} · ${sc}<br>
+    <b>우세 시나리오: <span class="${D.maj === '상승' ? 'up' : 'dn'}">${D.maj}</span></b> (${D.side}/${D.n}) · 목표 ${px(p0, D.tgt)} (${pct(D.tgt)}) · <span class="dn">무효화 ${px(p0, D.inv)} (${pct(D.inv)})</span><br>
+    <span style="color:var(--mute);font-size:11px">과거 검증(2024~, 1시간·15분): 찾은 구간의 이후 RSI 흐름은 무작위 구간보다 비슷했고(상관 0.07 대 0.00), 가격 경로와 오르내림은 무작위 수준. 체크포인트 자리에서 지금 가격·RSI가 실제로 같은 반응을 하는지 확인하며 쓰세요.</span>` : ''}</div>`;
+  const P = r => r.parts ? JUDGE.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(r.parts[k] || 0).toFixed(0)}</b></span>`).join(' · ') : '';
+  const cpT = r => r.cp ? `첫 반응 ${r.cp.j}봉 뒤 ${r.cp.t === 'H' ? '고점' : '저점'} ${px(p0, r.cp.ret)} (${pct(r.cp.ret)}, RSI ${r.cp.r.toFixed(0)}) 찍고 ${r.cp.t === 'H' ? '꺾임' : '반등'}` : '첫 반응 뚜렷하지 않음';
   $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
-    <span style="color:var(--mute)">최근 흐름 ${r.sm.toFixed(0)} · 가격 모양 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)}</span><br>
-    최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${r.end >= 0 ? 'up' : 'dn'}">${pct(r.end)}</span> · ${r.first}<br><button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
+    <span style="color:var(--mute)">${TOPJ.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(k === 'sm' ? r.sm : r[k] || 0).toFixed(0)}</b></span>`).join(' · ')}</span><br>
+    ${r.parts ? `<span style="color:var(--mute);font-size:11px">고수 체크: ${P(r)}</span><br>` : ''}
+    맥락 ${esc(r.ctx || '')} ${r.ctx === QC.label ? '<span class="up">✓ 같음</span>' : '<span class="dn">✗ 다름</span>'}<br>
+    ${r.stext ? `<span style="color:var(--mute);font-size:11px">${esc(r.stext)}</span><br>` : ''}
+    최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${cls(r.end)}">${pct(r.end)}</span> · ${r.first}<br>
+    ${r.scen ? `<span class="${r.scen === '상승' ? 'up' : 'dn'}">${r.scen}</span> 시나리오 · ${cpT(r)}<br>목표 ${px(p0, r.tgt)} (${pct(r.tgt)}, ${r.tj}봉) · <span class="dn">무효화 ${px(p0, r.inv)} (${pct(r.inv)}) 넘어가면 이 그림 아님</span><br>` : ''}
+    <button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
 }
 $('fxTfs').addEventListener('click', e => { const b = e.target.closest('[data-mtf]'); if (b) miniSwitch(b.dataset.mtf); });
 $('fxList').addEventListener('click', e => {
@@ -481,9 +685,12 @@ async function openFav(f) {
   const idx = t => { let lo = 0, hi = H.n - 1; while (lo < hi) { const m = (lo + hi) >> 1; H.t[m] < t ? lo = m + 1 : hi = m; } return lo; };
   const qs = idx(f.qa), qe = idx(f.qb), c = Array.from(H.c), v = Array.from(H.v);
   const ma = [20, 100, 200].map(n => f.mat === 'wma' ? wmaM(c, n) : vwmaM(c, v, n)), rsi = rsiM(c, 14);
-  const res = f.res.map(r => ({...r, e: idx(r.te)})).filter(r => r.e + f.hz < H.n);
+  const QC = ctxAt(H, ma, qe, qe - qs + 1), QS = struct(H, rsi, qs, qe);
+  const res = f.res.map(r => ({...r, e: idx(r.te)})).filter(r => r.e + f.hz < H.n)
+    .map(r => ({...r, ...score(H, rsi, qs, qe, r.e, ma, QC, QS), ...outcome(H, r.e, f.hz, qe - qs + 1, rsi)}));
   api.zone = {a: f.qa, b: f.qb}; api.refreshZone && api.refreshZone();
-  last = {H, qs, qe, win: qe - qs + 1, hz: f.hz, tf: f.tf, res, ma, rsi, mat: f.mat};
+  last = {H, qs, qe, win: qe - qs + 1, hz: f.hz, tf: f.tf, res, ma, rsi, mat: f.mat, QC, QS};
+  last.dist = distOf(H, res, f.hz);
   $('fxHz').value = f.hz; prog(null);
   msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)}`);
   render(); select(Math.min(f.sel, res.length - 1));
@@ -633,12 +840,35 @@ api.addOverlay((cx, g) => {
   cx.strokeStyle = 'rgba(240,185,11,.35)'; cx.lineWidth = 1.2; cx.setLineDash([3, 2]); cx.beginPath();
   for (let j = -(win - 1); j <= 0; j++) { const P = g.toXY({t: A.t0 + j * TF, p: H.c[e + j] * A.k}); if (P) j > -(win - 1) ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke();
+  const A0 = H.c[e] * A.k, X = j => g.toXY({t: A.t0 + j * TF, p: A0});
+  if ($('fxBand').checked && last.dist) { // 상위 10개가 실제로 간 범위 (가운데 절반) + 중앙값
+    const B = last.dist.band, up = [], dn = [];
+    for (let j = 0; j <= hz; j++) { const P1 = g.toXY({t: A.t0 + j * TF, p: A0 * (1 + B[j][2])}), P2 = g.toXY({t: A.t0 + j * TF, p: A0 * (1 + B[j][0])}); if (P1 && P2) { up.push(P1); dn.push(P2); } }
+    if (up.length > 1) {
+      cx.fillStyle = 'rgba(66,165,245,.12)'; cx.beginPath(); up.forEach((P, k) => k ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y)); for (let k = dn.length - 1; k >= 0; k--) cx.lineTo(dn[k].x, dn[k].y); cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(66,165,245,.8)'; cx.lineWidth = 1.2; cx.setLineDash([5, 3]); cx.beginPath(); let f = true;
+      for (let j = 0; j <= hz; j++) { const P = g.toXY({t: A.t0 + j * TF, p: A0 * (1 + B[j][1])}); if (P) { f ? cx.moveTo(P.x, P.y) : cx.lineTo(P.x, P.y); f = false; } }
+      cx.stroke(); cx.setLineDash([]);
+    }
+  }
   candlesAt(cx, g, 1, hz, A, 0.4);
   cx.strokeStyle = 'rgba(240,185,11,.9)'; cx.lineWidth = 1.5; cx.beginPath();
   for (let j = 0; j <= hz; j++) { const P = g.toXY({t: A.t0 + j * TF, p: H.c[e + j] * A.k}); if (P) j ? cx.lineTo(P.x, P.y) : cx.moveTo(P.x, P.y); }
   cx.stroke(); cx.setLineDash([]);
+  const r = last.res[selIdx];
+  if ($('fxBand').checked && r.scen) { // 이 결과의 목표·무효화 선과 첫 반응 자리
+    const S = X(0), Ee = X(hz);
+    const lvl = (ret, col, label) => { const P = g.toXY({t: A.t0, p: A0 * (1 + ret / 100)}); if (!P || !S || !Ee) return;
+      cx.strokeStyle = col; cx.lineWidth = 1.3; cx.setLineDash([6, 4]); cx.beginPath(); cx.moveTo(S.x, P.y); cx.lineTo(Ee.x, P.y); cx.stroke(); cx.setLineDash([]);
+      cx.font = 'bold 11px sans-serif'; const w = cx.measureText(label).width + 8; cx.fillStyle = col; cx.fillRect(Ee.x - w, P.y - 15, w, 14); cx.fillStyle = '#111'; cx.fillText(label, Ee.x - w + 4, P.y - 4); };
+    lvl(r.tgt, '#26a69a', `목표 ${api.fmt(A0 * (1 + r.tgt / 100))}`);
+    lvl(r.inv, '#ef5350', `무효화 ${api.fmt(A0 * (1 + r.inv / 100))}`);
+    if (r.cp) { const C = g.toXY({t: A.t0 + r.cp.j * TF, p: A0 * (1 + r.cp.ret / 100)}); if (C) {
+      cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.beginPath(); cx.arc(C.x, C.y, 6, 0, 7); cx.stroke();
+      cx.fillStyle = '#fff'; cx.font = 'bold 11px sans-serif'; cx.fillText(`체크 ${r.cp.j}봉 ${r.cp.t === 'H' ? '고점' : '저점'}`, C.x + 9, C.y + (r.cp.t === 'H' ? -8 : 14)); } }
+  }
   { // 오른쪽 위 고정 배지: 지금 겹쳐 보는 결과와 점수
-    const r = last.res[selIdx], t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (최근 ${r.sm.toFixed(0)} · 가격 ${r.sp.toFixed(0)} · RSI ${r.sr.toFixed(0)} · 변동폭 ${r.sg.toFixed(0)})${A.live ? ' · 실시간 기준' : ''}`;
+    const t = `#${selIdx + 1} ${fdt(H.t[e])} · 유사도 ${r.score.toFixed(0)}점 (최근 ${r.sm.toFixed(0)} · 구조 ${(r.st || 0).toFixed(0)} · 가격 ${r.sp.toFixed(0)} · 맥락 ${(r.sc || 0).toFixed(0)} · RSI ${r.sr.toFixed(0)})${A.live ? ' · 실시간 기준' : ''}`;
     cx.font = 'bold 13px sans-serif'; const w = cx.measureText(t).width + 16, x = g.plotW() - w - 8;
     cx.fillStyle = 'rgba(240,185,11,.95)'; cx.fillRect(x, 8, w, 24); cx.fillStyle = '#111'; cx.fillText(t, x + 8, 25);
   }
