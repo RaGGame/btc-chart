@@ -1037,6 +1037,30 @@ $('stylePop').addEventListener('click', e => {
   renderStylePop();
 });
 addEventListener('pointerdown', e => { if (!e.target.closest('#stylePop') && !e.target.closest('#styleBtn')) $('stylePop').style.display = 'none'; }, true);
+// 복사·붙여넣기: Ctrl+C로 선택한 그림 복사, Ctrl+V로 마우스 위치에 붙여넣기 (마우스가 차트 밖이면 몇 봉 옆에)
+let clip = null, lastPos = null, pasteN = 0;
+paneOn('pointermove', e => { lastPos = {pane: PANE, ...local(e)}; });
+paneOn('pointermove', e => { lastPos = {pane: PANE, ...local(e)}; }, undefined, true);
+['main', 'rsi'].forEach(id => $(id).addEventListener('pointerleave', () => { lastPos = null; }));
+function refPt(d) { return d.type === 'hline' ? {t: 0, p: d.p} : d.type === 'hray' ? {t: d.t, p: d.p} : d.type === 'brush' ? d.pts[0] : d.a; }
+function shiftD(d, dt, dp) {
+  if (d.type === 'hline') d.p += dp;
+  else if (d.type === 'hray') { d.t += dt; d.p += dp; }
+  else if (d.type === 'brush') d.pts = d.pts.map(q => mv(q, dt, dp));
+  else { if (d.a) d.a = mv(d.a, dt, dp); if (d.b) d.b = mv(d.b, dt, dp); }
+}
+function copySel() { const d = drawings.find(x => x.id === sel); if (d) { clip = JSON.parse(JSON.stringify(d)); pasteN = 0; } return !!d; }
+function paste() {
+  if (!clip || tog.lock) return;
+  const d = JSON.parse(JSON.stringify(clip)), r = refPt(d), pane = d.pane === 'rsi' ? 'rsi' : 'main';
+  let dt = 0, dp = 0;
+  const at = lastPos && lastPos.pane === pane && lastPos.x <= plotW() ? withPane(pane, () => toPt(lastPos.x, lastPos.y, false)) : null;
+  if (at && r) { dt = at.t - r.t; dp = at.p - r.p; if (d.type === 'hline') dt = 0; }
+  else { pasteN++; dt = 5 * pasteN * TF_MS[tf]; } // 마우스가 없으면 오른쪽으로 5봉씩 비켜서
+  shiftD(d, dt, dp);
+  let id = Date.now(); while (drawings.some(x => x.id === id)) id++;
+  d.id = id; drawings.push(d); sel = d.id; save();
+}
 function delSel() { if (sel == null || tog.lock) return; drawings = drawings.filter(d => d.id !== sel); sel = null; save(); }
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -1046,6 +1070,9 @@ addEventListener('keydown', e => {
     const k = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : e.key.toLowerCase(); // 한글 입력 상태에서도 동작
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoRedo(-1); }
     else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); undoRedo(1); }
+    else if (e.code === 'KeyC' || k === 'c') { if (copySel()) e.preventDefault(); }
+    else if (e.code === 'KeyV' || k === 'v') { if (clip) { e.preventDefault(); paste(); } }
+    else if (e.code === 'KeyD' || k === 'd') { if (copySel()) { e.preventDefault(); paste(); } }
   }
   if (e.altKey && e.key.toLowerCase() === 'h') { e.preventDefault(); setTool('hline'); }
   if (e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setTool('hray'); }
