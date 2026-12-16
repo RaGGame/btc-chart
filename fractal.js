@@ -575,24 +575,19 @@ function render() {
   const sc = D && D.sameCtx.length ? `같은 맥락(${esc(QC.label)})만 보면 ${D.sameCtx.length}개 중 상승 마감 ${D.sameCtx.filter(r => r.end > 0).length}개` : '같은 맥락인 과거 구간 없음';
   $('fxSum').innerHTML = `<div class="sum">
     <b>지금 구간</b> · ${esc(QC.label)} (200선 대비 ${pct(QC.vs)}, 큰 범위 안 위치 ${Math.round(QC.pos * 100)}%)<br>
-    <span style="color:var(--mute)">${esc(structText(QS))}</span>
     <br><span style="color:#b39dff">주요 역흐름: ${last.QX && last.QX.length ? last.QX.map(q => esc(q.nm)).join(' → ') : '없음 (그림 순서 그대로)'}</span>
     ${D ? `<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">
     <b>${last.distNew ? '지금 방식 재검색 ' : ''}상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
     상승 마감 <b class="up">${D.upN}</b> / 하락 마감 <b class="dn">${D.n - D.upN}</b> · 점수 가중 상승 확률 <b class="${cls(D.wUp - 50)}">${D.wUp.toFixed(0)}%</b><br>
     마감 중앙값 <b class="${cls(D.med)}">${pct(D.med)}</b> (가운데 절반 ${pct(D.q25)} ~ ${pct(D.q75)}) · 평균 최대 <span class="up">${pct(D.avgUp)}</span> / <span class="dn">${pct(D.avgDn)}</span><br>
     고점 먼저 ${D.hiFirst}/${D.n} · 구간 저점 이탈 ${D.brk}/${D.n} · ${sc}<br>
-    <b>우세 시나리오: <span class="${D.maj === '상승' ? 'up' : 'dn'}">${D.maj}</span></b> (${D.side}/${D.n}) · 목표 ${px(p0, D.tgt)} (${pct(D.tgt)}) · <span class="dn">무효화 ${px(p0, D.inv)} (${pct(D.inv)})</span><br>
-    <span style="color:var(--mute);font-size:11px">과거 검증(2024~, 1시간·15분): 찾은 구간의 이후 RSI 흐름은 무작위 구간보다 비슷했고(상관 0.07 대 0.00), 가격 경로와 오르내림은 무작위 수준. 체크포인트 자리에서 지금 가격·RSI가 실제로 같은 반응을 하는지 확인하며 쓰세요.</span>` : ''}</div>`;
+    <b>우세 시나리오: <span class="${D.maj === '상승' ? 'up' : 'dn'}">${D.maj}</span></b> (${D.side}/${D.n}) · 목표 ${px(p0, D.tgt)} (${pct(D.tgt)}) · <span class="dn">무효화 ${px(p0, D.inv)} (${pct(D.inv)})</span>` : ''}</div>`;
   const P = r => r.parts ? JUDGE.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(r.parts[k] || 0).toFixed(0)}</b></span>`).join(' · ') : '';
   const cpT = r => r.cp ? `첫 반응 ${r.cp.j}봉 뒤 ${r.cp.t === 'H' ? '고점' : '저점'} ${px(p0, r.cp.ret)} (${pct(r.cp.ret)}, RSI ${r.cp.r.toFixed(0)}) 찍고 ${r.cp.t === 'H' ? '꺾임' : '반등'}` : '첫 반응 뚜렷하지 않음';
-  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <span style="color:var(--mute);font-size:11px">${r.L || last.win}봉${r.L && r.L !== last.win ? (r.L > last.win ? ' (느리게 전개)' : ' (빠르게 전개)') : ''}</span> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
-    ${r.ox && r.ox.n ? `<span style="font-size:12px">자리별 O/X <b style="color:#b39dff">${Math.round(r.ox.ox * 100)}%</b> <span style="color:var(--mute);font-size:11px">${r.ox.list.map(([nm, p, q]) => `${esc(nm)} 가격${p ? 'O' : 'X'}·RSI${q ? 'O' : 'X'}`).join(' / ')}</span></span><br>` : ''}
-    ${r.ovP != null ? `<span style="font-size:12px">겹침오차 가격 <b>${(r.ovP * 100).toFixed(1)}%</b> · RSI <b>${r.ovR.toFixed(1)}pt</b> <span style="color:var(--mute);font-size:11px">(작을수록 그림이 잘 겹침)</span></span><br>` : ''}
-    <span style="color:var(--mute)">${TOPJ.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(k === 'sm' ? r.sm : r[k] || 0).toFixed(0)}</b></span>`).join(' · ')}</span><br>
-    ${r.parts ? `<span style="color:var(--mute);font-size:11px">고수 체크: ${P(r)}</span><br>` : ''}
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+    ${r.ox && r.ox.n ? `<span style="font-size:12px">자리별 O/X <b style="color:#b39dff">${Math.round(r.ox.ox * 100)}%</b></span><br>` : ''}
+    ${r.ovP != null ? `<span style="font-size:12px">겹침오차 가격 <b>${(r.ovP * 100).toFixed(1)}%</b> · RSI <b>${r.ovR.toFixed(1)}pt</b></span><br>` : ''}
     맥락 ${esc(r.ctx || '')} ${r.ctx === QC.label ? '<span class="up">✓ 같음</span>' : '<span class="dn">✗ 다름</span>'}<br>
-    ${r.stext ? `<span style="color:var(--mute);font-size:11px">${esc(r.stext)}</span><br>` : ''}
     최대 <span class="up">${pct(r.up)}</span> / <span class="dn">${pct(r.dn)}</span> · 마감 <span class="${cls(r.end)}">${pct(r.end)}</span> · ${r.first}<br>
     ${r.scen ? `<span class="${r.scen === '상승' ? 'up' : 'dn'}">${r.scen}</span> 시나리오 · ${cpT(r)}<br>목표 ${px(p0, r.tgt)} (${pct(r.tgt)}, ${r.tj}봉) · <span class="dn">무효화 ${px(p0, r.inv)} (${pct(r.inv)}) 넘어가면 이 그림 아님</span><br>` : ''}
     <button class="go" data-go="${i}">그 때로 이동</button></div>`).join('');
