@@ -151,7 +151,7 @@ const REST = 'https://fapi.binance.com';
 const WS = 'wss://fstream.binance.com/market/stream?streams='; // 2026-04부터 kline·ticker는 /market 경로만 데이터가 옴
 const TFS = [['5m','5분'],['15m','15분'],['1h','1시간'],['4h','4시간'],['1d','1일']];
 const TF_MS = {'5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5};
-const MA_CFG = [[20,'#26c6da'],[100,'#ffffff'],[200,'#ab47bc']];
+const MA_CFG = [[20,'#26c6da'],[100,'#ffeb00'],[200,'#ab47bc']];
 const RSI_LEN = 14, RSI_HI = 70, RSI_LO = 30;
 const TZ = -new Date().getTimezoneOffset() * 60; // 내 PC 시간대(한국 +9h)로 표시
 const MAX_PAGES = 12; // 과거 데이터 추가 로드 한도 (1500봉 × 12)
@@ -1085,6 +1085,6 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=23"></script>
+<script src="fractal.js?v=24"></script>
 </body>
 </html>

@@ -571,7 +571,7 @@ function drawMini(rows, endT, markT) {
     mini = LightweightCharts.createChart($('fxMini'), opt);
     miniR = LightweightCharts.createChart($('fxMiniR'), {...opt, localization: {priceFormatter: p => p.toFixed(0)}, timeScale: {visible: false}});
     mini.c = mini.addCandlestickSeries({borderVisible: false});
-    mini.m = ['#26c6da', '#ffffff', '#ab47bc'].map((c, k) => mini.addLineSeries({color: c, lineWidth: k ? 2 : 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
+    mini.m = ['#26c6da', '#ffeb00', '#ab47bc'].map((c, k) => mini.addLineSeries({color: c, lineWidth: k ? 2 : 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
     miniR.r = miniR.addLineSeries({color: '#b388ff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 2});
     [70, 30].forEach(p => miniR.r.createPriceLine({price: p, color: '#787b86', lineWidth: 1, lineStyle: 2, axisLabelVisible: false}));
     miniR.r.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 100}})});
@@ -591,7 +591,7 @@ function drawMini(rows, endT, markT) {
     xl(mini, miniR, () => miniR.r, () => miniR.vals); xl(miniR, mini, () => mini.c, () => mini.vals);
   }
   const C = [], M = [[], [], []], RS = [];
-  const MC = ['rgba(38,198,218,.35)', 'rgba(255,255,255,.3)', 'rgba(171,71,188,.35)'];
+  const MC = ['rgba(38,198,218,.35)', 'rgba(255,235,0,.35)', 'rgba(171,71,188,.35)'];
   const T = api.TF_MS[miniTf] || 0;
   rows.forEach(x => {
     const tm = api.t2c(x.t), fut = x.t + T > endT && x.t > markT, up = x.c >= x.o;
