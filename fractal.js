@@ -235,19 +235,26 @@ async function run() {
   msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
   const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
   let R;
-  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: TOP * 12}); }
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: 300}); }
   catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
   if (my !== runId) return;
   prog(null);
   // 후보 중 유사도 점수 높은 순으로 상위 TOP개
   const QC = ctxAt(H, R.ma, qe, win), QS = struct(H, R.rsi, qs, qe);
   // 순서 = 그림 겹침(v7) 순위 (사용자 지시 "무조건 그림"), 유사도 점수·고수 체크는 참고 표시만
-  const pool = R.picked.map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, hz, p.L || win, R.rsi)}));
+  const QX = qfeats(H, R.rsi, qs, qe);
+  const pool = rankV11(H, R, QX, win).slice(0, TOP * 12).map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, hz, p.L || win, R.rsi)}));
   const res = pool.slice(0, TOP);
-  last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS};
+  last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS, QX};
   last.dist = distOf(H, pool.slice(0, 10), hz);
-  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내)에서 봉·RSI가 가장 잘 겹치는 순으로 골랐어요`);
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내) 중 그림 상위 300곳을 주요 역흐름 자리별 O/X로 다시 정렬했어요`);
   render(); select(0);
+}
+// v11 순서: 그림(v7) 상위 300개 → 기준 구간 주요 역흐름 자리별 O/X → final = 그림순위/300 + 1.2×(1-O/X), 낮을수록 위
+function rankV11(H, R, QX, win) {
+  const P = R.picked, n = P.length;
+  return P.map((p, k) => { const L = p.L || win, o = oxOf(H, R.rsi, QX, p.e - L + 1, p.e); return {...p, ox: o, fin: k / n + 1.2 * (1 - o.ox)}; })
+    .map((p, k) => [p, k]).sort((a, b) => a[0].fin - b[0].fin || a[1] - b[1]).map(x => x[0]);
 }
 // 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
 //   가격 모양: 로그 종가 상관, RSI: 100 - 평균 차이(pt)×3, 변동폭: 고저 폭 비율, 최근 흐름: 마지막 20% 구간 가격·RSI 상관 + RSI 방향 일치
@@ -431,6 +438,97 @@ function plan(H, rsi, e, hz) {
   return {scen: up ? '상승' : '하락', cp, tgt, inv, tj: (up ? imx : imn) - e};
 }
 
+// ---------- 역흐름 감지기 · 자리별 O/X (v11, 사용자 12/17 "지금 버전으로 업그레이드") ----------
+// 참고 구현: fractal/research/marks_lib.py(detect), segox.py, v11_seg_ox.py
+const medN = a => { const b = Array.from(a).sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; };
+function zzP(hi, lo, T) {
+  const piv = []; let dr = 0, mx = hi[0], imx = 0, mn = lo[0], imn = 0;
+  for (let i = 1; i < hi.length; i++) {
+    if (dr === 0) {
+      if (hi[i] > mx) { mx = hi[i]; imx = i; } if (lo[i] < mn) { mn = lo[i]; imn = i; }
+      if (mx - lo[i] > T && imx < i) { piv.push([imx, 'H']); dr = -1; mn = lo[i]; imn = i; }
+      else if (hi[i] - mn > T && imn < i) { piv.push([imn, 'L']); dr = 1; mx = hi[i]; imx = i; }
+    } else if (dr === 1) { if (hi[i] > mx) { mx = hi[i]; imx = i; } else if (mx - lo[i] > T) { piv.push([imx, 'H']); dr = -1; mn = lo[i]; imn = i; } }
+    else { if (lo[i] < mn) { mn = lo[i]; imn = i; } else if (hi[i] - mn > T) { piv.push([imn, 'L']); dr = 1; mx = hi[i]; imx = i; } }
+  }
+  if (piv.length) { const lp = piv[piv.length - 1][0]; if (dr === 1 && imx > lp) piv.push([imx, 'H']); else if (dr === -1 && imn > lp) piv.push([imn, 'L']); }
+  return piv;
+}
+const XNAME = {'L,-1,1': '강세 다이버전스', 'L,0,1': '쌍바닥·RSI↑', 'L,0,-1': '쌍바닥·RSI↓', 'H,0,1': '쌍봉·RSI↑', 'L,1,-1': '저점↑·RSI↓',
+  'H,1,-1': '약세 다이버전스', 'H,0,-1': '쌍봉·RSI↓', 'H,-1,1': '고점↓·RSI↑'};
+// h,l,c,r: 구간 배열. 반환 점 = [봉, RSI봉, 가격, RSI] (구간 안 위치)
+function detect(h, l, c, r, span) {
+  const n = c.length, tr = [];
+  for (let i = 1; i < n; i++) tr.push(Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])));
+  const mtr = medN(tr), PT = 0.4 * mtr, RT = 2.5, SPAN = span;
+  const PP = zzP(h, l, 2 * mtr), RP = zzP(r, r, 4.0), allp = PP.slice();
+  for (const [j, u] of RP) {
+    if (PP.some(([i, t]) => t === u && Math.abs(i - j) <= 3)) continue;
+    let i = Math.max(0, j - 2); for (let k = i; k < Math.min(n, j + 3); k++) if (u === 'H' ? h[k] > h[i] : l[k] < l[i]) i = k;
+    let ok = true; for (let k = Math.max(0, i - 3); k < Math.min(n, i + 4); k++) if (u === 'H' ? h[k] > h[i] : l[k] < l[i]) ok = false;
+    if (i > 0 && i < n - 1 && ok) allp.push([i, u]);
+  }
+  allp.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  const seq = {H: [], L: []};
+  for (const [i, t] of allp) {
+    let j = Math.max(0, i - 2); for (let k = j; k < Math.min(n, i + 3); k++) if (t === 'H' ? r[k] > r[j] : r[k] < r[j]) j = k;
+    seq[t].push([i, j, t === 'H' ? h[i] : l[i], r[j]]);
+  }
+  const sg = (x, tol) => Math.abs(x) <= tol ? 0 : x > 0 ? 1 : -1;
+  const valid = (t, q, k, m) => { const [i0, , p0] = q[k], [i1, , p1] = q[m];
+    for (let x = i0 + 1; x < i1; x++) { const y = p0 + (p1 - p0) * (x - i0) / (i1 - i0); if (t === 'H' ? h[x] > y + PT : l[x] < y - PT) return false; } return true; };
+  const lines = [], feats = [];
+  for (const t of ['H', 'L']) {
+    const q = seq[t];
+    for (let k = 0; k < q.length - 1; k++) if (q[k + 1][0] - q[k][0] <= SPAN && valid(t, q, k, k + 1)) lines.push([t, q[k], q[k + 1]]);
+    for (let k = 1; k < q.length; k++) {
+      let best = null;
+      for (let m = Math.max(0, k - 4); m < k; m++) {
+        if (q[k][0] - q[m][0] > SPAN || !valid(t, q, m, k)) continue;
+        const dP = q[k][2] - q[m][2], dR = q[k][3] - q[m][3], dp = sg(dP, PT); let dr = sg(dR, RT); const g = Math.abs(dR);
+        let ext = (t === 'L' && Math.min(q[k][3], q[m][3]) <= 30) || (t === 'H' && Math.max(q[k][3], q[m][3]) >= 70);
+        if (dp !== 0 && dr === 0 && g >= 1.5 && Math.sign(dR) === -dp) { dr = -dp; ext = true; } // 가격 갱신 + RSI 조금이라도 반대 = 일반 다이버전스
+        const nm = XNAME[[t, dp, dr].join()];
+        if (nm && (g >= 3.5 || ext)) { const sc = (Math.abs(dP) / mtr + 0.5) * g; if (!best || sc > best[0]) best = [sc, q[m], q[k], nm]; }
+      }
+      if (!best) continue;
+      let f = [t, best[1], best[2], best[3]];
+      const pr = feats.filter(x => x[0] === t), p = pr[pr.length - 1];
+      if (p && p[3] === f[3] && f[1][0] <= p[2][0]) { // 같은 종류가 이어지면 하나로 합침 (합쳐도 같은 종류일 때만)
+        const a_ = p[1], b_ = f[2], key = [t, sg(b_[2] - a_[2], PT), sg(b_[3] - a_[3], RT)].join(), own = [t, sg(f[2][2] - f[1][2], PT), sg(f[2][3] - f[1][3], RT)].join();
+        if (XNAME[key] && key === own && valid(t, q, q.indexOf(a_), q.indexOf(b_)) && b_[0] - a_[0] <= SPAN) { feats.splice(feats.indexOf(p), 1); f = [t, a_, b_, XNAME[key]]; }
+      }
+      feats.push(f);
+    }
+  }
+  const major = (a_, b_, nm) => { const dpv = Math.abs(b_[2] - a_[2]), drv = Math.abs(b_[3] - a_[3]), sp = b_[0] - a_[0];
+    if (nm.includes('다이버전스')) return dpv >= 0.4 * mtr; if (nm.includes('쌍')) return drv >= 20; return dpv >= mtr && sp >= 16; };
+  return {lines, feats: feats.map(([t, a_, b_, nm]) => [t, a_, b_, nm, major(a_, b_, nm)]), mtr};
+}
+const xSpan = n => Math.max(32, Math.floor(0.45 * n));
+function marksAt(H, rsi, s, e) { // 구간 s..e의 흐름선·역흐름 (절대 봉 위치로)
+  const D = detect(H.h.subarray(s, e + 1), H.l.subarray(s, e + 1), H.c.subarray(s, e + 1), rsi.slice(s, e + 1), xSpan(e - s + 1));
+  const A = p => [p[0] + s, p[1] + s, p[2], p[3]];
+  return {lines: D.lines.map(([t, a, b]) => [t, A(a), A(b)]), feats: D.feats.map(([t, a, b, nm, mj]) => [t, A(a), A(b), nm, mj])};
+}
+function qfeats(H, rsi, s, e) { // 기준 구간의 주요 역흐름: 종류, 상대 위치, 가격·RSI 방향
+  const L = e - s, M = marksAt(H, rsi, s, e);
+  return M.feats.filter(f => f[4]).map(([t, a, b, nm]) => ({t, nm, f0: (a[0] - s) / L, f1: (b[0] - s) / L, dp: Math.sign(b[2] - a[2]), dr: Math.sign(b[3] - a[3])})).sort((x, y) => x.f0 - y.f0);
+}
+function segdir(H, rsi, s, e, t, f0, f1) { // 같은 자리 앞 1/3과 뒤 1/3의 극값으로 가격·RSI 방향
+  const L = e - s, a = s + Math.round(f0 * L), b = s + Math.round(f1 * L), w = Math.max(2, Math.floor((b - a) / 3));
+  const d = []; for (let i = s + 1; i <= e; i++) d.push(H.h[i] - H.l[i]); const tr = medN(d);
+  const ex = (arr, x0, x1) => { let v = t === 'L' ? Infinity : -Infinity; for (let i = Math.max(0, x0); i <= Math.min(arr.length - 1, x1); i++) v = t === 'L' ? Math.min(v, arr[i]) : Math.max(v, arr[i]); return v; };
+  const P = t === 'L' ? H.l : H.h, p0 = ex(P, a - 1, a + w - 1), p1 = ex(P, b - w + 1, b + 1), r0 = ex(rsi, a - 1, a + w - 1), r1 = ex(rsi, b - w + 1, b + 1);
+  return [Math.abs(p1 - p0) <= 0.4 * tr ? 0 : Math.sign(p1 - p0), Math.abs(r1 - r0) <= 2.5 ? 0 : Math.sign(r1 - r0)];
+}
+function oxOf(H, rsi, QX, s, e) { // 자리별 O/X: 가격 맞으면 1, RSI 맞으면 0.6
+  if (!QX.length) return {ox: 1, p: 0, r: 0, n: 0, list: []};
+  let p = 0, r = 0; const list = [];
+  for (const q of QX) { const [cp, cr] = segdir(H, rsi, s, e, q.t, q.f0, q.f1); const P = cp === q.dp, R = cr === q.dr; p += P; r += R; list.push([q.nm, P, R]); }
+  return {ox: (p + 0.6 * r) / (1.6 * QX.length), p, r, n: QX.length, list};
+}
+
 // 여러 유사 구간의 결과 분포 (점수 가중)
 function distOf(H, list, hz) {
   const n = list.length; if (!n) return null;
@@ -478,6 +576,7 @@ function render() {
   $('fxSum').innerHTML = `<div class="sum">
     <b>지금 구간</b> · ${esc(QC.label)} (200선 대비 ${pct(QC.vs)}, 큰 범위 안 위치 ${Math.round(QC.pos * 100)}%)<br>
     <span style="color:var(--mute)">${esc(structText(QS))}</span>
+    <br><span style="color:#b39dff">주요 역흐름: ${last.QX && last.QX.length ? last.QX.map(q => esc(q.nm)).join(' → ') : '없음 (그림 순서 그대로)'}</span>
     ${D ? `<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">
     <b>${last.distNew ? '지금 방식 재검색 ' : ''}상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
     상승 마감 <b class="up">${D.upN}</b> / 하락 마감 <b class="dn">${D.n - D.upN}</b> · 점수 가중 상승 확률 <b class="${cls(D.wUp - 50)}">${D.wUp.toFixed(0)}%</b><br>
@@ -488,6 +587,7 @@ function render() {
   const P = r => r.parts ? JUDGE.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(r.parts[k] || 0).toFixed(0)}</b></span>`).join(' · ') : '';
   const cpT = r => r.cp ? `첫 반응 ${r.cp.j}봉 뒤 ${r.cp.t === 'H' ? '고점' : '저점'} ${px(p0, r.cp.ret)} (${pct(r.cp.ret)}, RSI ${r.cp.r.toFixed(0)}) 찍고 ${r.cp.t === 'H' ? '꺾임' : '반등'}` : '첫 반응 뚜렷하지 않음';
   $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <span style="color:var(--mute);font-size:11px">${r.L || last.win}봉${r.L && r.L !== last.win ? (r.L > last.win ? ' (느리게 전개)' : ' (빠르게 전개)') : ''}</span> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+    ${r.ox && r.ox.n ? `<span style="font-size:12px">자리별 O/X <b style="color:#b39dff">${Math.round(r.ox.ox * 100)}%</b> <span style="color:var(--mute);font-size:11px">${r.ox.list.map(([nm, p, q]) => `${esc(nm)} 가격${p ? 'O' : 'X'}·RSI${q ? 'O' : 'X'}`).join(' / ')}</span></span><br>` : ''}
     ${r.ovP != null ? `<span style="font-size:12px">겹침오차 가격 <b>${(r.ovP * 100).toFixed(1)}%</b> · RSI <b>${r.ovR.toFixed(1)}pt</b> <span style="color:var(--mute);font-size:11px">(작을수록 그림이 잘 겹침)</span></span><br>` : ''}
     <span style="color:var(--mute)">${TOPJ.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(k === 'sm' ? r.sm : r[k] || 0).toFixed(0)}</b></span>`).join(' · ')}</span><br>
     ${r.parts ? `<span style="color:var(--mute);font-size:11px">고수 체크: ${P(r)}</span><br>` : ''}
@@ -678,8 +778,9 @@ async function openFav(f) {
   const QC = ctxAt(H, ma, qe, qe - qs + 1), QS = struct(H, rsi, qs, qe);
   const res = f.res.map(r => ({...r, e: idx(r.te)})).filter(r => r.e + f.hz < H.n)
     .map(r => ({...r, ...score(H, rsi, qs, qe, r.e, ma, QC, QS, r.L), ...outcome(H, r.e, f.hz, r.L || qe - qs + 1, rsi)}));
+  const QXf = qfeats(H, rsi, qs, qe); res.forEach(r => { const L = r.L || qe - qs + 1; r.ox = oxOf(H, rsi, QXf, r.e - L + 1, r.e); });
   api.zone = {a: f.qa, b: f.qb}; api.refreshZone && api.refreshZone();
-  last = {H, qs, qe, win: qe - qs + 1, hz: f.hz, tf: f.tf, res, ma, rsi, mat: f.mat, QC, QS};
+  last = {H, qs, qe, win: qe - qs + 1, hz: f.hz, tf: f.tf, res, ma, rsi, mat: f.mat, QC, QS, QX: QXf};
   last.dist = distOf(H, res, f.hz);
   $('fxHz').value = f.hz; prog(null);
   msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)}`);
@@ -687,9 +788,9 @@ async function openFav(f) {
   // 분포 띠는 저장 당시 결과가 아니라 지금 방식으로 같은 구간을 다시 검색한 상위 10개로
   const L0 = last; msg($('fxMsg').textContent + ' · 분포 띠 다시 계산 중…');
   try {
-    const R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz: f.hz, mat: f.mat || 'vwma', top: TOP * 12});
+    const R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz: f.hz, mat: f.mat || 'vwma', top: 300});
     if (my !== runId || last !== L0) return;
-    const pool = R.picked.slice(0, 10).map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, f.hz, p.L || qe - qs + 1, R.rsi)}));
+    const pool = rankV11(H, R, qfeats(H, R.rsi, qs, qe), qe - qs + 1).slice(0, 10).map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, f.hz, p.L || qe - qs + 1, R.rsi)}));
     last.dist = distOf(H, pool, f.hz); last.distNew = true;
     msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)} · 분포 띠 = 지금 방식 재검색 상위 10개`);
     render(); select(selIdx);
@@ -734,7 +835,7 @@ function select(i) {
   const {H, win, hz, ma, rsi} = last, e = last.res[i].e, s = e - (last.res[i].L || win) + 1, t = e + hz;
   const rows = [];
   for (let k = s; k <= t; k++) rows.push({t: H.t[k], o: H.o[k], h: H.h[k], l: H.l[k], c: H.c[k], ma: ma.map(a => a[k]), r: rsi[k]});
-  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e]);
+  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e], marksAt(H, rsi, s, e));
 }
 // 같은 시기를 다른 타임프레임으로 (바이낸스에서 받아서 이평·RSI 계산)
 async function miniSwitch(tf) {
@@ -767,7 +868,7 @@ function vwmaM(c, v, n) { const o = []; let pv = 0, vv = 0; for (let i = 0; i < 
 function wmaM(c, n) { const o = [], d = n * (n + 1) / 2; for (let i = 0; i < c.length; i++) { if (i < n - 1) { o.push(null); continue; } let s = 0; for (let k = 0; k < n; k++) s += c[i - k] * (n - k); o.push(s / d); } return o; }
 function rsiM(c, n) { const o = new Array(c.length).fill(null); if (c.length <= n) return o; let g = 0, l = 0; for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; d > 0 ? g += d : l -= d; } g /= n; l /= n; o[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l); for (let i = n + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } return o; }
 function syncMiniTf() { document.querySelectorAll('#fxTfs button').forEach(b => b.classList.toggle('on', b.dataset.mtf === miniTf)); $('fxTfs').style.display = 'flex'; }
-function drawMini(rows, endT, markT) {
+function drawMini(rows, endT, markT, MK) {
   $('fxMini').style.display = $('fxMiniR').style.display = 'block';
   const opt = {
     layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 11},
@@ -811,6 +912,14 @@ function drawMini(rows, endT, markT) {
   mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
   mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.filter(x => x.value != null).map(x => [x.time, x.value]));
   mini.c.setMarkers(mini.vals.has(api.t2c(markT)) ? [{time: api.t2c(markT), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}] : []);
+  // 흐름선(가는 흰 선)·주요 역흐름(굵은 보라) — 가격·RSI 양쪽
+  (mini.ln || []).forEach(x => mini.removeSeries(x)); (miniR.ln || []).forEach(x => miniR.removeSeries(x)); mini.ln = []; miniR.ln = [];
+  if (MK && miniTf === last.tf) {
+    const H = last.H, seg = (ch, arr, a, b, col, w) => { if (a[0] >= b[0]) return; const sr = ch.addLineSeries({color: col, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
+      sr.setData([{time: api.t2c(H.t[a[0]]), value: a[1]}, {time: api.t2c(H.t[b[0]]), value: b[1]}]); arr.push(sr); };
+    MK.lines.forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], 'rgba(255,255,255,.55)', 1); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], 'rgba(255,255,255,.55)', 1); });
+    MK.feats.filter(f => f[4]).forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], '#651fff', 4); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], '#651fff', 4); });
+  }
   mini.timeScale().fitContent(); miniR.timeScale().fitContent();
 }
 // ---------- 메인 차트에 예상 흐름 겹쳐 보기 ----------
