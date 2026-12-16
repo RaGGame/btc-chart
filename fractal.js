@@ -59,7 +59,7 @@ css.textContent = `
 document.head.appendChild(css);
 api.panel.innerHTML = `<div id="fx">
   <h3>유사 프랙탈</h3>
-  <p>차트에서 구간을 드래그하면 2020년부터 지금까지 같은 타임프레임 전체에서 차트에 겹쳐 봤을 때 봉(고가·저가·종가)과 RSI가 가장 잘 겹치는 구간 ${TOP}개를 찾아 그 뒤 흐름을 보여줘요. 순서는 겹침 순, 유사도 점수는 참고용이에요.</p>
+  <p>차트에서 구간을 드래그하면 2020년부터 지금까지 같은 타임프레임 전체에서 캔들·이동평균·RSI 흐름이 가장 비슷한 구간 ${TOP}개를 찾아 그 뒤 흐름을 보여줘요.</p>
   <div class="row"><button class="pb" id="fxPick">구간 선택</button><button class="sb" id="fxRecent">최근 구간으로 찾기</button></div>
   <div class="row"><label>이후 봉 수 <input type="number" id="fxHz" min="5" max="1000"></label><label><input type="checkbox" id="fxGhost" checked> 차트에 예상 흐름 겹쳐 보기</label><label><input type="checkbox" id="fxBand" checked> 상위 10개 분포 띠·목표/무효화 선</label></div>
   <div class="bar" id="fxBar"><i></i></div>
@@ -176,29 +176,32 @@ onmessage=e=>{
   const {c,h,l,v,qs,qe,hz,mat,top}=e.data, N=c.length, win=qe-qs+1;
   const ma=[20,100,200].map(n=>mat==='wma'?wma(c,n):vwma(c,v,n));
   const r=rsi(c,14);
-  // 검색 방식 "그림 우선(v7)" (사용자 12/17 "무조건 그림"): 차트에 겹쳐 봤을 때 봉·RSI가 가장 잘 겹치는 순서
-  // 후보 길이 0.8/1/1.25배 → 각 구간을 40칸으로 나눠 칸마다 최고가·최저가·마지막 종가·RSI 평균
-  // 가격은 구간 최저~최고로 0~1(꼬리 포함), RSI는 실제 값/100. 최근 칸일수록 무겁게(0.7→1.3)
-  const W=win, M=Math.max(5,Math.min(40,Math.floor(W*0.8))), LENS=[Math.floor(W*0.8),W,Math.floor(W*1.25)], stp=N>100000?2:1; // 짧은 구간은 칸 수를 줄임
-  const wt=new Float64Array(M);for(let k=0;k<M;k++)wt[k]=0.7+0.6*k/(M-1);
-  function seg(s,L,o){const b=k=>Math.floor(k*L/M);let mn=Infinity,mx=-Infinity;
-    for(let k=0;k<M;k++){const a=b(k),z=Math.max(a+1,k<M-1?b(k+1):L);let hi=-Infinity,lo=Infinity,rs=0;
-      for(let i=s+a;i<s+z;i++){if(h[i]>hi)hi=h[i];if(l[i]<lo)lo=l[i];rs+=r[i];}
-      o[4*k]=hi;o[4*k+1]=lo;o[4*k+2]=c[s+z-1];o[4*k+3]=rs/Math.max(1,z-a);if(hi>mx)mx=hi;if(lo<mn)mn=lo;}
-    o.rg=Math.log(mx/mn);const d=mx-mn+1e-9;for(let k=0;k<M;k++){o[4*k]=(o[4*k]-mn)/d;o[4*k+1]=(o[4*k+1]-mn)/d;o[4*k+2]=(o[4*k+2]-mn)/d;}return o;}
-  const q=seg(qs,W,new Float64Array(4*M)), tmp=new Float64Array(4*M), RG=Math.log(1.5);
-  const cs=[],cL=[],DP=[],DR=[];let cnt=0;
-  LENS.forEach((L,li)=>{for(let e=219+L;e+hz<N;e+=stp){const s=e-L+1;if(!(e+hz<qs||s>qe+hz))continue;
-    seg(s,L,tmp);if(Math.abs(Math.log(tmp.rg/q.rg))>RG)continue; // 흔들린 폭이 1.5배 넘게 다르면 화면에 겹쳐도 다른 그림
+  // 검색 = 맨 처음 방식 (사용자 12/17 "처음으로 돌아가봐"): 같은 길이, z정규화 로그 종가·이평선 + RSI + 변동폭, 최근 쪽 가중
+  const F=[c,...ma].map(a=>{const o=new Float64Array(N);for(let i=0;i<N;i++)o[i]=Math.log(a[i]);return o;});
+  const lh=slide(h,win,true), ll=slide(l,win,false);
+  const w=new Float64Array(win);let ws=0;for(let j=0;j<win;j++){w[j]=0.5+j/(Math.max(win-1,1));ws+=w[j];}for(let j=0;j<win;j++)w[j]/=ws/win;
+  const zs=(st)=>{let s=0,s2=0;for(let j=0;j<win;j++){const x=F[0][st+j];s+=x;s2+=x*x;}const mu=s/win;return [mu,Math.sqrt(Math.max(s2/win-mu*mu,0))+1e-9];};
+  const [qmu,qsd]=zs(qs);
+  const Q=F.map(f=>{const o=new Float64Array(win);for(let j=0;j<win;j++)o[j]=(f[qs+j]-qmu)/qsd;return o;});
+  const QR=new Float64Array(win);for(let j=0;j<win;j++)QR[j]=r[qs+j];
+  const qrange=Math.log(lh[qe]/ll[qe]);
+  const first=199+win, ends=[], dist=[];
+  // 슬라이딩 합으로 각 창 평균·표준편차
+  let s=0,s2=0;
+  for(let i=0;i<N;i++){const x=F[0][i];s+=x;s2+=x*x;if(i>=win){const y=F[0][i-win];s-=y;s2-=y*y;}
+    if(i<first||i+hz>N-1)continue;
+    if(!(i+hz<qs||i-win+1>qe+hz))continue; // 선택 구간·그 이후 흐름과 겹치는 곳 제외
+    const mu=s/win,sd=Math.sqrt(Math.max(s2/win-mu*mu,0))+1e-9,st=i-win+1;
     let dp=0,dr=0;
-    for(let k=0;k<M;k++){const a=tmp[4*k+2]-q[4*k+2],bh=tmp[4*k]-q[4*k],bl=tmp[4*k+1]-q[4*k+1],rr=(tmp[4*k+3]-q[4*k+3])/100;dp+=wt[k]*(a*a+0.5*(bh*bh+bl*bl));dr+=wt[k]*rr*rr;}
-    cs.push(s);cL.push(L);DP.push(dp/M);DR.push(dr/M);cnt++;if((cnt&16383)===0)postMessage({p:(li+e/N)/LENS.length});}});
-  const med=a=>{const b=Float64Array.from(a).sort();return b.length?b[b.length>>1]||1e-12:1;}, mp=med(DP), mr=med(DR);
-  const sc=DP.map((dp,i)=>{const x=dp/mp,y=DR[i]/mr;return Math.max(x,y)+0.5*(x+y);});
-  const ord=sc.map((_,i)=>i).sort((a,b)=>sc[a]-sc[b]);
-  const picked=[];
-  for(const i of ord){const e=cs[i]+cL[i]-1;if(picked.every(p=>Math.abs(e-p.e)>=W/2))picked.push({e,L:cL[i],d:sc[i],ovP:Math.sqrt(DP[i]),ovR:Math.sqrt(DR[i])*100,rank:picked.length+1});if(picked.length>=top)break;}
-  postMessage({done:true,picked,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:cnt});
+    for(let j=0;j<win;j++){let a=0;for(let k=0;k<4;k++){const z=(F[k][st+j]-mu)/sd-Q[k][j];a+=z*z;}dp+=a/4*w[j];const d=(r[st+j]-QR[j])/10;dr+=d*d*w[j];}
+    dp/=win;dr/=win;
+    const g=Math.log(Math.log(lh[i]/ll[i])/qrange);
+    ends.push(i);dist.push(dp+dr+2*g*g);
+    if((ends.length&4095)===0)postMessage({p:i/N});
+  }
+  const ord=ends.map((_,i)=>i).sort((a,b)=>dist[a]-dist[b]);const picked=[];
+  for(const i of ord){if(picked.every(p=>Math.abs(ends[i]-p.e)>=win/2))picked.push({e:ends[i],d:dist[i]});if(picked.length>=top)break;}
+  postMessage({done:true,picked,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:ends.length});
 };`;
 const wurl = URL.createObjectURL(new Blob([workerSrc], {type: 'text/javascript'}));
 let worker = null;
@@ -241,12 +244,12 @@ async function run() {
   prog(null);
   // 후보 중 유사도 점수 높은 순으로 상위 TOP개
   const QC = ctxAt(H, R.ma, qe, win), QS = struct(H, R.rsi, qs, qe);
-  // 순서 = 그림 겹침(v7) 순위 (사용자 지시 "무조건 그림"), 유사도 점수·고수 체크는 참고 표시만
+  // 순서 = 맨 처음 방식의 검색 거리 순 (사용자 12/17), 유사도 점수·고수 체크는 참고 표시만
   const pool = R.picked.map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, hz, p.L || win, R.rsi)}));
   const res = pool.slice(0, TOP);
   last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS};
   last.dist = distOf(H, pool.slice(0, 10), hz);
-  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내)에서 봉·RSI가 가장 잘 겹치는 순으로 골랐어요`);
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳 비교`);
   render(); select(0);
 }
 // 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
