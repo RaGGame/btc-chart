@@ -492,7 +492,7 @@ function render() {
     <b>지금 구간</b> · ${esc(QC.label)} (200선 대비 ${pct(QC.vs)}, 큰 범위 안 위치 ${Math.round(QC.pos * 100)}%)<br>
     <span style="color:var(--mute)">${esc(structText(QS))}</span>
     ${D ? `<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">
-    <b>상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
+    <b>${last.distNew ? '지금 방식 재검색 ' : ''}상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
     상승 마감 <b class="up">${D.upN}</b> / 하락 마감 <b class="dn">${D.n - D.upN}</b> · 점수 가중 상승 확률 <b class="${cls(D.wUp - 50)}">${D.wUp.toFixed(0)}%</b><br>
     마감 중앙값 <b class="${cls(D.med)}">${pct(D.med)}</b> (가운데 절반 ${pct(D.q25)} ~ ${pct(D.q75)}) · 평균 최대 <span class="up">${pct(D.avgUp)}</span> / <span class="dn">${pct(D.avgDn)}</span><br>
     고점 먼저 ${D.hiFirst}/${D.n} · 구간 저점 이탈 ${D.brk}/${D.n} · ${sc}<br>
@@ -696,6 +696,17 @@ async function openFav(f) {
   $('fxHz').value = f.hz; prog(null);
   msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)}`);
   render(); select(Math.min(f.sel, res.length - 1));
+  // 분포 띠는 저장 당시 결과가 아니라 지금 방식으로 같은 구간을 다시 검색한 상위 10개로
+  const L0 = last; msg($('fxMsg').textContent + ' · 분포 띠 다시 계산 중…');
+  try {
+    const R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz: f.hz, mat: f.mat || 'vwma', top: TOP * 12});
+    if (my !== runId || last !== L0) return;
+    const pool = R.picked.slice(0, 10).map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, f.hz, p.L || qe - qs + 1, R.rsi)}));
+    last.dist = distOf(H, pool, f.hz); last.distNew = true;
+    msg(`즐겨찾기: ${fdt(f.qa)} ~ ${fdt(f.qb)} (${TFL[f.tf] || f.tf}) 저장 ${fdt(f.saved)} · 분포 띠 = 지금 방식 재검색 상위 10개`);
+    render(); select(selIdx);
+  } catch (e) { if (my === runId) msg('분포 띠 재검색 실패: ' + e.message); }
+  prog(null);
 }
 renderFavs(); syncPull();
 
