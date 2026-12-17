@@ -580,10 +580,10 @@ const toXYR = q => { // q: {t: ms, v: RSI}
 
 // 선 색·두께·모양: 새로 그리는 것에 적용, 선택된 그림이 있으면 그 그림도 바꿈
 const DASH = {dash: [8, 5], dot: [2, 4]};
-const PAL = ['#f0b90b', '#ffffff', '#42a5f5', '#26a69a', '#ef5350', '#ab47bc', '#ff9800', '#9e9e9e'];
-const dstyle = Object.assign({c: null, w: null, ls: null}, store.get('dstyle', {}));
+const PAL = ['#ffeb00', '#ffffff', '#42a5f5', '#26a69a', '#ef5350', '#ab47bc', '#ff9800', '#9e9e9e'];
+const dstyle = Object.assign({c: null, w: null, ls: null}, store.get('dstyle', {})); if (dstyle.c === '#f0b90b') dstyle.c = '#ffeb00';
 document.documentElement.style.setProperty('--sc', dstyle.c || '#f0b90b');
-const COL = {line: '#f0b90b', ray: '#f0b90b', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
+const COL = {line: '#ffeb00', ray: '#ffeb00', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
 const FONT = '12px "Segoe UI","Malgun Gothic",sans-serif';
 function dot(P, c) { cx.fillStyle = c; cx.beginPath(); cx.arc(P.x, P.y, 3.5, 0, 7); cx.fill(); }
 function box(x, y, lines, bg, align = 'center') {
@@ -613,7 +613,7 @@ function rangeInfo(a, b, A, B) {
     [`${dp >= 0 ? '+' : ''}${fmt(dp)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`, `${n}봉 · ${durTxt(b.t - a.t)}`], col + '.92)');
 }
 function drawOne(d, hi) {
-  const c = d.c || COL[d.type], w = (d.w || 2) + (hi ? 1 : 0), dash = DASH[d.ls] || [];
+  const c = (d.c === '#f0b90b' ? '#ffeb00' : d.c) || COL[d.type], w = (d.w || 2) + (hi ? 1 : 0), dash = DASH[d.ls] || [];
   cx.strokeStyle = c; cx.lineWidth = w; cx.setLineDash(dash);
   if (d.type === 'line' || d.type === 'ray') {
     const A = toXY(d.a), B = toXY(d.b); if (!A || !B) return;
