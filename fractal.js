@@ -235,7 +235,7 @@ async function run() {
   msg(`${api.tfLabel()} ${H.n.toLocaleString()}봉에서 ${win}봉 구간과 비슷한 곳 찾는 중…`);
   const mat = (JSON.parse(localStorage.getItem('btc_ind') || '{}').mat) || 'vwma';
   let R;
-  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: 300}); }
+  try { R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz, mat, top: 30}); }
   catch (e) { prog(null); msg('계산 오류: ' + e.message); return; }
   if (my !== runId) return;
   prog(null);
@@ -247,7 +247,7 @@ async function run() {
   const res = pool.slice(0, TOP);
   last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS, QX};
   last.dist = distOf(H, pool.slice(0, 10), hz);
-  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내) 중 그림 상위 300곳을 주요 역흐름 자리별 O/X로 다시 정렬했어요`);
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내) 중 그림 상위 30곳을 자리별 O/X로 순서만 조정했어요`);
   render(); select(0);
 }
 // 특징 자리 대입: 기준 구간 주요 특징 자리(f0~f1)를 후보에 그대로 옮겨 양끝 극값을 이은 선 (research/segox.py segpts)
@@ -264,10 +264,10 @@ function substOf(H, rsi, QX, s, e) { // 겹치는 자리(시작·끝 비슷)는 
   out.forEach((o, k) => { const n = out.slice(0, k).filter(x => Math.abs(QX[x.k - 1].f0 - QX[k].f0) < 0.06 && Math.abs(QX[x.k - 1].f1 - QX[k].f1) < 0.06).length; if (n) o.off = n % 2 ? 1 : -1; o.off *= Math.ceil(n / 2) || 1; if (!n) o.off = 0; });
   return out;
 }
-// v11 순서: 그림(v7) 상위 300개 → 기준 구간 주요 역흐름 자리별 O/X → final = 그림순위/300 + 1.2×(1-O/X), 낮을수록 위
+// 순서: 그림(v7) 상위 30개 → 그 안에서 final = 그림순위/30 + 0.5×(1-자리별 O/X), 낮을수록 위
 function rankV11(H, R, QX, win) {
-  const P = R.picked, n = P.length;
-  return P.map((p, k) => { const L = p.L || win, o = oxOf(H, R.rsi, QX, p.e - L + 1, p.e); return {...p, ox: o, fin: k / n + 1.2 * (1 - o.ox)}; })
+  const P = R.picked.slice(0, 30), n = 30; // 차트 모양 1순위(사용자 12/18): 그림 상위 30개 안에서만 O/X로 순서 조정
+  return P.map((p, k) => { const L = p.L || win, o = oxOf(H, R.rsi, QX, p.e - L + 1, p.e); return {...p, ox: o, fin: k / n + 0.5 * (1 - o.ox)}; })
     .map((p, k) => [p, k]).sort((a, b) => a[0].fin - b[0].fin || a[1] - b[1]).map(x => x[0]);
 }
 // 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
@@ -797,7 +797,7 @@ async function openFav(f) {
   // 분포 띠는 저장 당시 결과가 아니라 지금 방식으로 같은 구간을 다시 검색한 상위 10개로
   const L0 = last; msg($('fxMsg').textContent + ' · 분포 띠 다시 계산 중…');
   try {
-    const R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz: f.hz, mat: f.mat || 'vwma', top: 300});
+    const R = await compute({c: H.c, h: H.h, l: H.l, v: H.v, qs, qe, hz: f.hz, mat: f.mat || 'vwma', top: 30});
     if (my !== runId || last !== L0) return;
     const pool = rankV11(H, R, qfeats(H, R.rsi, qs, qe), qe - qs + 1).slice(0, 10).map(p => ({...p, ...score(H, R.rsi, qs, qe, p.e, R.ma, QC, QS, p.L), ...outcome(H, p.e, f.hz, p.L || qe - qs + 1, R.rsi)}));
     last.dist = distOf(H, pool, f.hz); last.distNew = true;
