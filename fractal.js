@@ -250,6 +250,20 @@ async function run() {
   msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내) 중 그림 상위 300곳을 주요 역흐름 자리별 O/X로 다시 정렬했어요`);
   render(); select(0);
 }
+// 특징 자리 대입: 기준 구간 주요 특징 자리(f0~f1)를 후보에 그대로 옮겨 양끝 극값을 이은 선 (research/segox.py segpts)
+function segpts(H, rsi, s, e, t, f0, f1) {
+  const L = e - s, a = s + Math.round(f0 * L), b = s + Math.round(f1 * L), w = Math.max(2, Math.floor((b - a) / 3));
+  const P = t === 'L' ? H.l : H.h, better = (x, y) => t === 'L' ? x < y : x > y;
+  const pick = (arr, x0, x1) => { let k = Math.max(0, x0); for (let i = k; i <= Math.min(arr.length - 1, x1); i++) if (better(arr[i], arr[k])) k = i; return k; };
+  const i0 = pick(P, a - 1, a + w - 1), i1 = pick(P, b - w + 1, b + 1), j0 = pick(rsi, a - 1, a + w - 1), j1 = pick(rsi, b - w + 1, b + 1);
+  return {p: [i0, P[i0], i1, P[i1]], r: [j0, rsi[j0], j1, rsi[j1]]};
+}
+function substOf(H, rsi, QX, s, e) { // 겹치는 자리(시작·끝 비슷)는 위아래로 비켜 그림: off = -1/0/+1
+  const out = QX.map((q, k) => { const S = segpts(H, rsi, s, e, q.t, q.f0, q.f1), [cp, cr] = segdir(H, rsi, s, e, q.t, q.f0, q.f1);
+    return {k: k + 1, t: q.t, ...S, okP: cp === q.dp, okR: cr === q.dr, off: 0}; });
+  out.forEach((o, k) => { const n = out.slice(0, k).filter(x => Math.abs(QX[x.k - 1].f0 - QX[k].f0) < 0.06 && Math.abs(QX[x.k - 1].f1 - QX[k].f1) < 0.06).length; if (n) o.off = n % 2 ? 1 : -1; o.off *= Math.ceil(n / 2) || 1; if (!n) o.off = 0; });
+  return out;
+}
 // v11 순서: 그림(v7) 상위 300개 → 기준 구간 주요 역흐름 자리별 O/X → final = 그림순위/300 + 1.2×(1-O/X), 낮을수록 위
 function rankV11(H, R, QX, win) {
   const P = R.picked, n = P.length;
@@ -575,7 +589,7 @@ function render() {
   const sc = D && D.sameCtx.length ? `같은 맥락(${esc(QC.label)})만 보면 ${D.sameCtx.length}개 중 상승 마감 ${D.sameCtx.filter(r => r.end > 0).length}개` : '같은 맥락인 과거 구간 없음';
   $('fxSum').innerHTML = `<div class="sum">
     <b>지금 구간</b> · ${esc(QC.label)} (200선 대비 ${pct(QC.vs)}, 큰 범위 안 위치 ${Math.round(QC.pos * 100)}%)<br>
-    <br><span style="color:#b39dff">주요 역흐름: ${last.QX && last.QX.length ? last.QX.map(q => esc(q.nm)).join(' → ') : '없음 (그림 순서 그대로)'}</span>
+    <span style="color:#b39dff">주요 역흐름: ${last.QX && last.QX.length ? last.QX.map(q => esc(q.nm)).join(' → ') : '없음 (그림 순서 그대로)'}</span>
     ${D ? `<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">
     <b>${last.distNew ? '지금 방식 재검색 ' : ''}상위 ${D.n}개 분포 · 이후 ${hz}봉 (${hl})</b><br>
     상승 마감 <b class="up">${D.upN}</b> / 하락 마감 <b class="dn">${D.n - D.upN}</b> · 점수 가중 상승 확률 <b class="${cls(D.wUp - 50)}">${D.wUp.toFixed(0)}%</b><br>
@@ -584,7 +598,7 @@ function render() {
     <b>우세 시나리오: <span class="${D.maj === '상승' ? 'up' : 'dn'}">${D.maj}</span></b> (${D.side}/${D.n}) · 목표 ${px(p0, D.tgt)} (${pct(D.tgt)}) · <span class="dn">무효화 ${px(p0, D.inv)} (${pct(D.inv)})</span>` : ''}</div>`;
   const P = r => r.parts ? JUDGE.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(r.parts[k] || 0).toFixed(0)}</b></span>`).join(' · ') : '';
   const cpT = r => r.cp ? `첫 반응 ${r.cp.j}봉 뒤 ${r.cp.t === 'H' ? '고점' : '저점'} ${px(p0, r.cp.ret)} (${pct(r.cp.ret)}, RSI ${r.cp.r.toFixed(0)}) 찍고 ${r.cp.t === 'H' ? '꺾임' : '반등'}` : '첫 반응 뚜렷하지 않음';
-  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b> <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b>${r.ox && r.ox.n ? ` <span style="font-size:12px">${r.ox.list.map(([nm, p, q], k) => `${k + 1}:<span class="${p ? 'up' : 'dn'}">가격${p ? 'O' : 'X'}</span>·<span class="${q ? 'up' : 'dn'}">RSI ${q ? 'O' : 'X'}</span>`).join(' ')}</span>` : ''} <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
     ${r.ox && r.ox.n ? `<span style="font-size:12px">자리별 O/X <b style="color:#b39dff">${Math.round(r.ox.ox * 100)}%</b></span><br>` : ''}
     ${r.ovP != null ? `<span style="font-size:12px">겹침오차 가격 <b>${(r.ovP * 100).toFixed(1)}%</b> · RSI <b>${r.ovR.toFixed(1)}pt</b></span><br>` : ''}
     맥락 ${esc(r.ctx || '')} ${r.ctx === QC.label ? '<span class="up">✓ 같음</span>' : '<span class="dn">✗ 다름</span>'}<br>
@@ -830,7 +844,7 @@ function select(i) {
   const {H, win, hz, ma, rsi} = last, e = last.res[i].e, s = e - (last.res[i].L || win) + 1, t = e + hz;
   const rows = [];
   for (let k = s; k <= t; k++) rows.push({t: H.t[k], o: H.o[k], h: H.h[k], l: H.l[k], c: H.c[k], ma: ma.map(a => a[k]), r: rsi[k]});
-  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e], marksAt(H, rsi, s, e));
+  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e], {...marksAt(H, rsi, s, e), subst: last.QX && last.QX.length ? substOf(H, rsi, last.QX, s, e) : null});
 }
 // 같은 시기를 다른 타임프레임으로 (바이낸스에서 받아서 이평·RSI 계산)
 async function miniSwitch(tf) {
@@ -906,15 +920,27 @@ function drawMini(rows, endT, markT, MK) {
   });
   mini.c.setData(C); mini.m.forEach((sr, j) => sr.setData(M[j])); miniR.r.setData(RS);
   mini.vals = new Map(C.map(x => [x.time, x.close])); miniR.vals = new Map(RS.filter(x => x.value != null).map(x => [x.time, x.value]));
-  mini.c.setMarkers(mini.vals.has(api.t2c(markT)) ? [{time: api.t2c(markT), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}] : []);
+  mini.subMk = [];
+  const baseMk = mini.vals.has(api.t2c(markT)) ? [{time: api.t2c(markT), position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: '여기까지 비교'}] : [];
   // 흐름선(가는 흰 선)·주요 역흐름(굵은 보라) — 가격·RSI 양쪽
   (mini.ln || []).forEach(x => mini.removeSeries(x)); (miniR.ln || []).forEach(x => miniR.removeSeries(x)); mini.ln = []; miniR.ln = [];
   if (MK && miniTf === last.tf) {
     const H = last.H, seg = (ch, arr, a, b, col, w) => { if (a[0] >= b[0]) return; const sr = ch.addLineSeries({color: col, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
       sr.setData([{time: api.t2c(H.t[a[0]]), value: a[1]}, {time: api.t2c(H.t[b[0]]), value: b[1]}]); arr.push(sr); };
     MK.lines.forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], 'rgba(255,255,255,.55)', 1); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], 'rgba(255,255,255,.55)', 1); });
-    MK.feats.filter(f => f[4]).forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], '#651fff', 4); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], '#651fff', 4); });
+    if (MK.subst) { // 후보: 기준 특징 자리 대입 선 (방향 같으면 초록 O, 다르면 빨강 X), 번호 = 기준 구간 순서
+      let lo = Infinity, hi = -Infinity; rows.forEach(x => { lo = Math.min(lo, x.l); hi = Math.max(hi, x.h); }); const dP = (hi - lo) * 0.025, dR = 2.5, mk = [], mkR = [];
+      MK.subst.forEach(o => {
+        const [i0, p0, i1, p1] = o.p, [j0, r0, j1, r1] = o.r, oy = o.off * dP, ry = o.off * dR;
+        seg(mini, mini.ln, [i0, p0 + oy], [i1, p1 + oy], o.okP ? '#00e676' : '#ff1744', 3);
+        seg(miniR, miniR.ln, [j0, r0 + ry], [j1, r1 + ry], o.okR ? '#00e676' : '#ff1744', 3);
+        const pos = (o.t === 'H') !== (o.off < 0) ? 'aboveBar' : 'belowBar';
+        mk.push({time: api.t2c(H.t[Math.round((i0 + i1) / 2)]), position: pos, color: '#fff', shape: 'circle', size: 0, text: String(o.k)});
+      });
+      mini.subMk = mk;
+    } else MK.feats.filter(f => f[4]).forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], '#651fff', 4); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], '#651fff', 4); });
   }
+  mini.c.setMarkers(baseMk.concat(mini.subMk || []).filter(m => mini.vals.has(m.time)).sort((a, b) => a.time - b.time));
   mini.timeScale().fitContent(); miniR.timeScale().fitContent();
 }
 // ---------- 메인 차트에 예상 흐름 겹쳐 보기 ----------
@@ -937,6 +963,19 @@ function candlesAt(cx, g, from, to, A, alpha) {
     cx.fillStyle = col; cx.fillRect(O.x - w / 2, Math.min(O.y, C.y), w, Math.max(1, Math.abs(C.y - O.y)));
   }
 }
+// 기준 구간(메인 차트)에 주요 특징 자리를 보라 선 + 번호로
+const qSubst = g => api.mode === 'live' && last && last.tf === g.tf && last.QX && last.QX.length ? (last.qSub || (last.qSub = substOf(last.H, last.rsi, last.QX, last.qs, last.qe))) : null;
+function qDraw(cx, g, key, P) {
+  const Q = qSubst(g); if (!Q) return; const H = last.H;
+  cx.save(); cx.lineWidth = 3; cx.strokeStyle = '#651fff'; cx.fillStyle = '#fff'; cx.font = 'bold 12px sans-serif'; cx.textAlign = 'center';
+  Q.forEach(o => { const [i0, v0, i1, v1] = o[key], d = o.off * (key === 'p' ? 14 : 6);
+    const A = g.toXY(P(H.t[i0], v0)), B = g.toXY(P(H.t[i1], v1)); if (!A || !B) return;
+    cx.beginPath(); cx.moveTo(A.x, A.y - d); cx.lineTo(B.x, B.y - d); cx.stroke();
+    if (key === 'p') cx.fillText(String(o.k), (A.x + B.x) / 2, (A.y + B.y) / 2 - d + (o.t === 'H' ? -8 : 16)); });
+  cx.restore();
+}
+api.addOverlay((cx, g) => qDraw(cx, g, 'p', (t, p) => ({t, p})));
+api.addRsiOverlay((cx, g) => qDraw(cx, g, 'r', (t, v) => ({t, v})));
 api.addOverlay((cx, g) => {
   if (!ghostOn(g)) return;
   const {H, hz} = last, win = last.res[selIdx].L || last.win, e = last.res[selIdx].e, TF = g.TF_MS[g.tf], A = anchor(g);
