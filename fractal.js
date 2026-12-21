@@ -173,13 +173,13 @@ function rsi(c,n){const o=new Float64Array(c.length).fill(NaN);if(c.length<=n)re
 function slide(a,w,isMax){const n=a.length,o=new Float64Array(n).fill(NaN),q=new Int32Array(n);let h=0,t=0;
   for(let i=0;i<n;i++){while(t>h&&(isMax?a[q[t-1]]<=a[i]:a[q[t-1]]>=a[i]))t--;q[t++]=i;if(q[h]<=i-w)h++;if(i>=w-1)o[i]=a[q[h]];}return o;}
 onmessage=e=>{
-  const {c,h,l,v,qs,qe,hz,mat,top}=e.data, N=c.length, win=qe-qs+1;
+  const {c,h,l,v,qs,qe,hz,mat,top}=e.data,useRG=false, N=c.length, win=qe-qs+1;
   const ma=[20,100,200].map(n=>mat==='wma'?wma(c,n):vwma(c,v,n));
   const r=rsi(c,14);
   // 검색 방식 "그림 우선(v7)" (사용자 12/17 "무조건 그림"): 차트에 겹쳐 봤을 때 봉·RSI가 가장 잘 겹치는 순서
   // 후보 길이 0.8/1/1.25배 → 각 구간을 40칸으로 나눠 칸마다 최고가·최저가·마지막 종가·RSI 평균
   // 가격은 구간 최저~최고로 0~1(꼬리 포함), RSI는 실제 값/100. 최근 칸일수록 무겁게(0.7→1.3)
-  const W=win, M=Math.max(5,Math.min(40,Math.floor(W*0.8))), LENS=[Math.floor(W*0.8),W,Math.floor(W*1.25)], stp=N>100000?2:1; // 짧은 구간은 칸 수를 줄임
+  const W=win, M=Math.max(5,Math.min(40,Math.floor(W*0.8))), LENS=[0.8,0.9,1,1.1,1.25].map(f=>Math.round(W*f)), stp=N>100000?2:1; // 짧은 구간은 칸 수를 줄임
   const wt=new Float64Array(M);for(let k=0;k<M;k++)wt[k]=0.7+0.6*k/(M-1);
   function seg(s,L,o){const b=k=>Math.floor(k*L/M);let mn=Infinity,mx=-Infinity;
     for(let k=0;k<M;k++){const a=b(k),z=Math.max(a+1,k<M-1?b(k+1):L);let hi=-Infinity,lo=Infinity,rs=0;
@@ -189,16 +189,33 @@ onmessage=e=>{
   const q=seg(qs,W,new Float64Array(4*M)), tmp=new Float64Array(4*M), RG=Math.log(1.5);
   const cs=[],cL=[],DP=[],DR=[];let cnt=0;
   LENS.forEach((L,li)=>{for(let e=219+L;e+hz<N;e+=stp){const s=e-L+1;if(!(e+hz<qs||s>qe+hz))continue;
-    seg(s,L,tmp);if(Math.abs(Math.log(tmp.rg/q.rg))>RG)continue; // 흔들린 폭이 1.5배 넘게 다르면 화면에 겹쳐도 다른 그림
+    seg(s,L,tmp);if(useRG&&Math.abs(Math.log(tmp.rg/q.rg))>RG)continue; // (B부터 폭 필터 끔: research/v12_flow.py와 같게)
     let dp=0,dr=0;
     for(let k=0;k<M;k++){const a=tmp[4*k+2]-q[4*k+2],bh=tmp[4*k]-q[4*k],bl=tmp[4*k+1]-q[4*k+1],rr=(tmp[4*k+3]-q[4*k+3])/100;dp+=wt[k]*(a*a+0.5*(bh*bh+bl*bl));dr+=wt[k]*rr*rr;}
     cs.push(s);cL.push(L);DP.push(dp/M);DR.push(dr/M);cnt++;if((cnt&16383)===0)postMessage({p:(li+e/N)/LENS.length});}});
   const med=a=>{const b=Float64Array.from(a).sort();return b.length?b[b.length>>1]||1e-12:1;}, mp=med(DP), mr=med(DR);
   const sc=DP.map((dp,i)=>{const x=dp/mp,y=DR[i]/mr;return Math.max(x,y)+0.5*(x+y);});
   const ord=sc.map((_,i)=>i).sort((a,b)=>sc[a]-sc[b]);
+  // 큰 흐름(B, 사용자 12/21 승인): 그림 상위 3000 안에서 큰 꼭짓점(정규화 고저 0.3 이상 되돌림) 순서·높이를 DTW로 비교
+  // final = 그림순위/3000 + 2×흐름거리 (research/v12_flow.py와 동일)
+  function piv(s,L,th){th=th||0.3;let lo=Infinity,hi=-Infinity;for(let i=s;i<s+L;i++){if(h[i]>hi)hi=h[i];if(l[i]<lo)lo=l[i];}
+    const d0=hi-lo||1e-9,Hn=i=>(h[s+i]-lo)/d0,Ln=i=>(l[s+i]-lo)/d0,T=i=>L>1?i/(L-1):0;
+    const out=[[0,(c[s]-lo)/d0]];let d=0,mx=Hn(0),imx=0,mn=Ln(0),imn=0;
+    for(let i=1;i<L;i++){const Hi=Hn(i),Li=Ln(i);if(Hi>mx){mx=Hi;imx=i;}if(Li<mn){mn=Li;imn=i;}
+      if(d>=0&&mx-Li>th&&imx<i){if(d===0&&imn<imx)out[0]=[T(imn),mn];out.push([T(imx),mx,s+imx]);d=-1;mn=Li;imn=i;}
+      else if(d<=0&&Hi-mn>th&&imn<i){if(d===0&&imx<imn)out[0]=[T(imx),mx];out.push([T(imn),mn,s+imn]);d=1;mx=Hi;imx=i;}}
+    out.push([1,(c[s+L-1]-lo)/d0]);return out;}
+  function dtw(a,b){const n=a.length,m=b.length,D=[],Lg=[];for(let i=0;i<=n;i++){D.push(new Float64Array(m+1).fill(Infinity));Lg.push(new Float64Array(m+1));}D[0][0]=0;
+    for(let i=1;i<=n;i++)for(let j=1;j<=m;j++){const cst=Math.abs(a[i-1][1]-b[j-1][1])+0.3*Math.abs(a[i-1][0]-b[j-1][0]);
+      let pi=i-1,pj=j-1,v=D[i-1][j-1];if(D[i-1][j]<v){v=D[i-1][j];pi=i-1;pj=j;}if(D[i][j-1]<v){v=D[i][j-1];pi=i;pj=j-1;}
+      D[i][j]=cst+v;Lg[i][j]=Lg[pi][pj]+1;}
+    return D[n][m]/Lg[n][m]+0.15*Math.abs(n-m);}
+  const Q=piv(qs,W),NP=Math.min(3000,ord.length),cand=[];
+  for(let k=0;k<NP;k++){const i=ord[k],fl=dtw(piv(cs[i],cL[i]),Q);cand.push({i,k,fl,f:k/3000+2*fl});}
+  cand.sort((a,b)=>a.f-b.f||a.k-b.k);
   const picked=[];
-  for(const i of ord){const e=cs[i]+cL[i]-1;if(picked.every(p=>Math.abs(e-p.e)>=W/2))picked.push({e,L:cL[i],d:sc[i],ovP:Math.sqrt(DP[i]),ovR:Math.sqrt(DR[i])*100,rank:picked.length+1});if(picked.length>=top)break;}
-  postMessage({done:true,picked,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:cnt});
+  for(const x of cand){const i=x.i,s0=cs[i];if(picked.every(p=>Math.abs(s0-p.s)>W*0.5))picked.push({s:s0,e:s0+cL[i]-1,L:cL[i],d:sc[i],prk:x.k+1,fl:x.fl,pv:piv(s0,cL[i]),ovP:Math.sqrt(DP[i]),ovR:Math.sqrt(DR[i])*100,rank:picked.length+1});if(picked.length>=top)break;}
+  postMessage({done:true,picked,qpv:Q,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:cnt});
 };`;
 const wurl = URL.createObjectURL(new Blob([workerSrc], {type: 'text/javascript'}));
 let worker = null;
@@ -247,7 +264,7 @@ async function run() {
   const res = pool.slice(0, TOP);
   last = {H, qs, qe, win, hz, tf, res, ma: R.ma, rsi: R.rsi, mat, QC, QS, QX};
   last.dist = distOf(H, pool.slice(0, 10), hz);
-  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 후보 ${R.count.toLocaleString()}곳(길이 0.8/1/1.25배, 흔들린 폭 1.5배 이내) 중 그림 상위 30곳을 자리별 O/X로 순서만 조정했어요`);
+  msg(`${fdt(H.t[qs])} ~ ${fdt(H.t[qe])} (${win}봉) 기준 · 그림 상위 3000곳을 큰 흐름(주황=후보, 하늘 점선=기준)으로 정렬`);
   render(); select(0);
 }
 // 특징 자리 대입: 기준 구간 주요 특징 자리(f0~f1)를 후보에 그대로 옮겨 양끝 극값을 이은 선 (research/segox.py segpts)
@@ -264,11 +281,9 @@ function substOf(H, rsi, QX, s, e) { // 겹치는 자리(시작·끝 비슷)는 
   out.forEach((o, k) => { const n = out.slice(0, k).filter(x => Math.abs(QX[x.k - 1].f0 - QX[k].f0) < 0.06 && Math.abs(QX[x.k - 1].f1 - QX[k].f1) < 0.06).length; if (n) o.off = n % 2 ? 1 : -1; o.off *= Math.ceil(n / 2) || 1; if (!n) o.off = 0; });
   return out;
 }
-// 순서: 그림(v7) 상위 30개 → 그 안에서 final = 그림순위/30 + 0.5×(1-자리별 O/X), 낮을수록 위
+// 순서: 워커가 정한 큰 흐름(B) 순서 그대로 (그림순위/3000 + 2×흐름거리). 자리별 O/X는 표시만
 function rankV11(H, R, QX, win) {
-  const P = R.picked.slice(0, 30), n = 30; // 차트 모양 1순위(사용자 12/18): 그림 상위 30개 안에서만 O/X로 순서 조정
-  return P.map((p, k) => { const L = p.L || win, o = oxOf(H, R.rsi, QX, p.e - L + 1, p.e); return {...p, ox: o, fin: k / n + 0.5 * (1 - o.ox)}; })
-    .map((p, k) => [p, k]).sort((a, b) => a[0].fin - b[0].fin || a[1] - b[1]).map(x => x[0]);
+  return R.picked.map(p => { const L = p.L || win, o = oxOf(H, R.rsi, QX, p.e - L + 1, p.e); return {...p, ox: o}; });
 }
 // 유사도 점수 (100점 만점) = 항목별 점수 × WT 가중치
 //   가격 모양: 로그 종가 상관, RSI: 100 - 평균 차이(pt)×3, 변동폭: 고저 폭 비율, 최근 흐름: 마지막 20% 구간 가격·RSI 상관 + RSI 방향 일치
@@ -598,7 +613,7 @@ function render() {
     <b>우세 시나리오: <span class="${D.maj === '상승' ? 'up' : 'dn'}">${D.maj}</span></b> (${D.side}/${D.n}) · 목표 ${px(p0, D.tgt)} (${pct(D.tgt)}) · <span class="dn">무효화 ${px(p0, D.inv)} (${pct(D.inv)})</span>` : ''}</div>`;
   const P = r => r.parts ? JUDGE.map(([k, nm, why]) => `<span title="${esc(why)}">${nm} <b>${(r.parts[k] || 0).toFixed(0)}</b></span>`).join(' · ') : '';
   const cpT = r => r.cp ? `첫 반응 ${r.cp.j}봉 뒤 ${r.cp.t === 'H' ? '고점' : '저점'} ${px(p0, r.cp.ret)} (${pct(r.cp.ret)}, RSI ${r.cp.r.toFixed(0)}) 찍고 ${r.cp.t === 'H' ? '꺾임' : '반등'}` : '첫 반응 뚜렷하지 않음';
-  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e]))}</b>${r.ox && r.ox.n ? ` <span style="font-size:12px">${r.ox.list.map(([nm, p, q], k) => `${k + 1}:<span class="${p ? 'up' : 'dn'}">가격${p ? 'O' : 'X'}</span>·<span class="${q ? 'up' : 'dn'}">RSI ${q ? 'O' : 'X'}</span>`).join(' ')}</span>` : ''} <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
+  $('fxList').innerHTML = res.map((r, i) => `<div class="m" data-i="${i}"><b>#${i + 1} ${esc(fdt(last.H.t[r.e - (r.L || last.win) + 1]))} ~ ${esc(fdt(last.H.t[r.e]))}</b>${r.ox && r.ox.n ? ` <span style="font-size:12px">${r.ox.list.map(([nm, p, q], k) => `${k + 1}:<span class="${p ? 'up' : 'dn'}">가격${p ? 'O' : 'X'}</span>·<span class="${q ? 'up' : 'dn'}">RSI ${q ? 'O' : 'X'}</span>`).join(' ')}</span>` : ''} <button class="star${favKey(i) && favs().some(f => f.key === favKey(i)) ? ' on' : ''}" data-star="${i}" title="즐겨찾기">${favs().some(f => f.key === favKey(i)) ? '★' : '☆'}</button><b style="float:right;color:var(--acc);font-size:15px">유사도 ${r.score.toFixed(0)}점</b><br>
     ${r.ox && r.ox.n ? `<span style="font-size:12px">자리별 O/X <b style="color:#b39dff">${Math.round(r.ox.ox * 100)}%</b></span><br>` : ''}
     ${r.ovP != null ? `<span style="font-size:12px">겹침오차 가격 <b>${(r.ovP * 100).toFixed(1)}%</b> · RSI <b>${r.ovR.toFixed(1)}pt</b></span><br>` : ''}
     맥락 ${esc(r.ctx || '')} ${r.ctx === QC.label ? '<span class="up">✓ 같음</span>' : '<span class="dn">✗ 다름</span>'}<br>
@@ -844,7 +859,20 @@ function select(i) {
   const {H, win, hz, ma, rsi} = last, e = last.res[i].e, s = e - (last.res[i].L || win) + 1, t = e + hz;
   const rows = [];
   for (let k = s; k <= t; k++) rows.push({t: H.t[k], o: H.o[k], h: H.h[k], l: H.l[k], c: H.c[k], ma: ma.map(a => a[k]), r: rsi[k]});
-  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e], {...marksAt(H, rsi, s, e), subst: last.QX && last.QX.length ? substOf(H, rsi, last.QX, s, e) : null});
+  drawMini(rows, H.t[e] + api.TF_MS[last.tf], H.t[e], {...marksAt(H, rsi, s, e), flow: flowPts(H, s, e - s + 1, last.qs, last.qe - last.qs + 1), subst: last.QX && last.QX.length ? substOf(H, rsi, last.QX, s, e) : null});
+}
+// 큰 흐름 꼭짓점 (워커 piv와 같음): [[봉 위치, 가격], ...]. 기준 흐름은 후보 창에 같은 비율로 옮김
+function flowPts(H, s, L, qs, qL) {
+  const pv = (s0, L0) => { let lo = Infinity, hi = -Infinity; for (let i = s0; i < s0 + L0; i++) { hi = Math.max(hi, H.h[i]); lo = Math.min(lo, H.l[i]); }
+    const d0 = hi - lo || 1e-9, Hn = i => (H.h[s0 + i] - lo) / d0, Ln = i => (H.l[s0 + i] - lo) / d0, T = i => L0 > 1 ? i / (L0 - 1) : 0;
+    const out = [[0, (H.c[s0] - lo) / d0]]; let d = 0, mx = Hn(0), imx = 0, mn = Ln(0), imn = 0;
+    for (let i = 1; i < L0; i++) { const Hi = Hn(i), Li = Ln(i); if (Hi > mx) { mx = Hi; imx = i; } if (Li < mn) { mn = Li; imn = i; }
+      if (d >= 0 && mx - Li > 0.3 && imx < i) { if (d === 0 && imn < imx) out[0] = [T(imn), mn]; out.push([T(imx), mx]); d = -1; mn = Li; imn = i; }
+      else if (d <= 0 && Hi - mn > 0.3 && imn < i) { if (d === 0 && imx < imn) out[0] = [T(imx), mx]; out.push([T(imn), mn]); d = 1; mx = Hi; imx = i; } }
+    out.push([1, (H.c[s0 + L0 - 1] - lo) / d0]); return out; };
+  let lo = Infinity, hi = -Infinity; for (let i = s; i < s + L; i++) { hi = Math.max(hi, H.h[i]); lo = Math.min(lo, H.l[i]); }
+  const map = P => P.map(([t, y]) => [s + Math.round(t * (L - 1)), lo + y * (hi - lo)]);
+  return {c: map(pv(s, L)), q: map(pv(qs, qL))};
 }
 // 같은 시기를 다른 타임프레임으로 (바이낸스에서 받아서 이평·RSI 계산)
 async function miniSwitch(tf) {
@@ -928,6 +956,12 @@ function drawMini(rows, endT, markT, MK) {
     const H = last.H, seg = (ch, arr, a, b, col, w) => { if (a[0] >= b[0]) return; const sr = ch.addLineSeries({color: col, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
       sr.setData([{time: api.t2c(H.t[a[0]]), value: a[1]}, {time: api.t2c(H.t[b[0]]), value: b[1]}]); arr.push(sr); };
     MK.lines.forEach(([t, a, b]) => { seg(mini, mini.ln, [a[0], a[2]], [b[0], b[2]], 'rgba(255,255,255,.55)', 1); if (a[1] !== b[1]) seg(miniR, miniR.ln, [a[1], a[3]], [b[1], b[3]], 'rgba(255,255,255,.55)', 1); });
+    if (MK.flow) { // 큰 흐름: 후보 주황 실선, 기준 하늘색 점선 (같은 봉이면 뒤 점만)
+      const line = (P, col, ls) => { const d = []; P.forEach(([i, v]) => { const tm = api.t2c(H.t[i]); if (d.length && d[d.length - 1].time >= tm) d.pop(); d.push({time: tm, value: v}); });
+        const sr = mini.addLineSeries({color: col, lineWidth: 2, lineStyle: ls, pointMarkersVisible: true, pointMarkersRadius: 3, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
+        sr.setData(d); mini.ln.push(sr); };
+      line(MK.flow.q, '#4fc3f7', 2); line(MK.flow.c, '#ff9800', 0);
+    }
     if (MK.subst) { // 후보: 기준 특징 자리 대입 선 (방향 같으면 초록 O, 다르면 빨강 X), 번호 = 기준 구간 순서
       let lo = Infinity, hi = -Infinity; rows.forEach(x => { lo = Math.min(lo, x.l); hi = Math.max(hi, x.h); }); const dP = (hi - lo) * 0.025, dR = 2.5, mk = [], mkR = [];
       MK.subst.forEach(o => {
