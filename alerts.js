@@ -18,13 +18,14 @@ document.head.appendChild(css);
 const box = document.createElement('div'); box.id = 'dbl';
 $('side').insertBefore(box, $('fractalOut'));
 
+const KN = {bot: '쌍바닥', top: '쌍봉', hbull: '히든 강세', hbear: '히든 약세'}, UPK = s => !s.kind || s.kind === 'bot' || s.kind === 'hbull';
 const log = () => { try { return JSON.parse(localStorage.getItem(LKEY) || '[]'); } catch (e) { return []; } };
 const setLog = a => { try { localStorage.setItem(LKEY, JSON.stringify(a.slice(0, 20))); } catch (e) {} };
 let selKey = null;
 function render() {
   const L = log().slice(0, 3), perm = window.Notification ? Notification.permission : 'denied';
-  box.innerHTML = `<div class="hd"><b>15분 쌍바닥·쌍봉 알림</b>${perm === 'default' ? '<button id="dblPerm">알림 켜기</button>' : ''}</div>` +
-    (L.length ? L.map(s => `<div class="it${s.key === selKey ? ' on' : ''}" data-k="${s.key}"><b class="${s.kind === 'top' ? 'tp' : 'bt'}">${s.kind === 'top' ? '쌍봉' : '쌍바닥'}</b> ${fdt(s.te)} · 넥라인 ${fmt(s.neck)} · 2차 ${s.kind === 'top' ? '고점' : '저점'} ${fmt(s.l2)} · RSI ${s.r1.toFixed(0)}→${s.r2.toFixed(0)}</div>`).join('')
+  box.innerHTML = `<div class="hd"><b>15분 쌍바닥·쌍봉·히든 다이버전스 알림</b>${perm === 'default' ? '<button id="dblPerm">알림 켜기</button>' : ''}</div>` +
+    (L.length ? L.map(s => `<div class="it${s.key === selKey ? ' on' : ''}" data-k="${s.key}"><b class="${UPK(s) ? 'bt' : 'tp'}">${KN[s.kind || 'bot']}</b> ${fdt(s.te)} · 넥라인 ${fmt(s.neck)} · 2차 ${UPK(s) ? '저점' : '고점'} ${fmt(s.l2)} · RSI ${s.r1.toFixed(0)}→${s.r2.toFixed(0)}</div>`).join('')
       : '<div class="em">아직 없음</div>');
 }
 box.addEventListener('click', e => {
@@ -52,7 +53,7 @@ api.addOverlay((cx, g) => {
   if (N0 && N1) { cx.strokeStyle = '#ffeb00'; cx.lineWidth = 1.5; cx.setLineDash([6, 4]); cx.beginPath(); cx.moveTo(N0.x, N0.y); cx.lineTo(N1.x + 6, N1.y); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#ffeb00'; cx.font = '11px sans-serif'; cx.fillText('넥라인', N1.x + 8, N1.y - 4); }
   if (A && B) { cx.strokeStyle = '#ff1744'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke(); }
-  const top = s.kind === 'top', dy = top ? -6 : 6;
+  const top = !UPK(s), dy = top ? -6 : 6;
   cx.fillStyle = '#ff1744'; [A, B].forEach((P, k) => { if (!P) return; cx.beginPath(); cx.arc(P.x, P.y + dy, 4, 0, 7); cx.fill(); cx.fillText(k ? '2차' : '1차', P.x - 8, P.y + (top ? -14 : 22)); });
   cx.restore();
 });
@@ -80,25 +81,22 @@ function detect(B) { // B: 마감된 15분봉들. 마지막 봉에서 넥라인 
   const rlow = i => { let k = Math.max(0, i - 2); for (let j = k; j <= Math.min(n - 1, i + 2); j++) if (r[j] < r[k]) k = j; return k; };
   const rhigh = i => { let k = Math.max(0, i - 2); for (let j = k; j <= Math.min(n - 1, i + 2); j++) if (r[j] > r[k]) k = j; return k; };
   const out = [];
-  for (let j = 2; j < P.length; j++) {
-    const [a, ta] = P[j - 2], [, tm] = P[j - 1], [b, tb] = P[j];
-    if (ta + tm + tb !== 'LHL' || !(l[b] < l[a]) || b - a > 12) continue;
-    const ra = rlow(a), rb = rlow(b); if (!(r[rb] > r[ra])) continue;
-    let neck = -Infinity; for (let i = a; i <= b; i++) neck = Math.max(neck, h[i]);
-    let ent = null;
-    for (let i = b + 1; i < Math.min(n, b + 49); i++) { if (l[i] < l[b]) break; if (c[i] > neck) { ent = i; break; } }
-    if (ent === n - 1) out.push({key: `${B[a].time}_${B[b].time}`, ta: B[a].time, tb: B[b].time, te: B[ent].time, tra: B[ra].time, trb: B[rb].time,
-      l1: l[a], l2: l[b], neck, r1: r[ra], r2: r[rb], close: c[ent], kind: 'bot'});
-  }
-  for (let j = 2; j < P.length; j++) { // 쌍봉: 2차 고점 > 1차 고점, RSI 고점은 하락 → 종가가 넥라인(두 고점 사이 최저가) 아래로
-    const [a, ta] = P[j - 2], [, tm] = P[j - 1], [b, tb] = P[j];
-    if (ta + tm + tb !== 'HLH' || !(h[b] > h[a]) || b - a > 12) continue;
-    const ra = rhigh(a), rb = rhigh(b); if (!(r[rb] < r[ra])) continue;
-    let neck = Infinity; for (let i = a; i <= b; i++) neck = Math.min(neck, l[i]);
-    let ent = null;
-    for (let i = b + 1; i < Math.min(n, b + 49); i++) { if (h[i] > h[b]) break; if (c[i] < neck) { ent = i; break; } }
-    if (ent === n - 1) out.push({key: `T${B[a].time}_${B[b].time}`, ta: B[a].time, tb: B[b].time, te: B[ent].time, tra: B[ra].time, trb: B[rb].time,
-      l1: h[a], l2: h[b], neck, r1: r[ra], r2: r[rb], close: c[ent], kind: 'top'});
+  // 4종: 쌍바닥(저점↓·RSI↑), 히든 강세(저점↑·RSI↓) → 넥라인(두 저점 사이 최고가) 위로 마감
+  //      쌍봉(고점↑·RSI↓), 히든 약세(고점↓·RSI↑) → 넥라인(두 고점 사이 최저가) 아래로 마감
+  const KINDS = [['bot', 'LHL', 1], ['hbull', 'LHL', -1], ['top', 'HLH', 1], ['hbear', 'HLH', -1]];
+  for (const [kind, pat, sg] of KINDS) {
+    const low = pat === 'LHL', ex = low ? l : h, rx = low ? rlow : rhigh;
+    for (let j = 2; j < P.length; j++) {
+      const [a, ta] = P[j - 2], [, tm] = P[j - 1], [b, tb] = P[j];
+      if (ta + tm + tb !== pat || b - a > 12) continue;
+      const pNew = low ? (sg > 0 ? ex[b] < ex[a] : ex[b] > ex[a]) : (sg > 0 ? ex[b] > ex[a] : ex[b] < ex[a]); if (!pNew) continue;
+      const ra = rx(a), rb = rx(b), rOk = low ? (sg > 0 ? r[rb] > r[ra] : r[rb] < r[ra]) : (sg > 0 ? r[rb] < r[ra] : r[rb] > r[ra]); if (!rOk) continue;
+      let neck = low ? -Infinity : Infinity; for (let i = a; i <= b; i++) neck = low ? Math.max(neck, h[i]) : Math.min(neck, l[i]);
+      let ent = null;
+      for (let i = b + 1; i < Math.min(n, b + 49); i++) { if (low ? l[i] < l[b] : h[i] > h[b]) break; if (low ? c[i] > neck : c[i] < neck) { ent = i; break; } }
+      if (ent === n - 1) out.push({key: `${kind}_${B[a].time}_${B[b].time}`, ta: B[a].time, tb: B[b].time, te: B[ent].time, tra: B[ra].time, trb: B[rb].time,
+        l1: ex[a], l2: ex[b], neck, r1: r[ra], r2: r[rb], close: c[ent], kind});
+    }
   }
   return out;
 }
@@ -116,7 +114,7 @@ async function check() {
       if (L.some(x => x.key === s.key)) continue;
       L.unshift(s); added = true; beep();
       if (window.Notification && Notification.permission === 'granted')
-        new Notification(s.kind === 'top' ? '15분 쌍봉 넥라인 이탈' : '15분 쌍바닥 넥라인 돌파', {body: `넥라인 ${fmt(s.neck)} · 2차 ${s.kind === 'top' ? '고점' : '저점'} ${fmt(s.l2)} · RSI ${s.r1.toFixed(0)}→${s.r2.toFixed(0)}`});
+        new Notification(`15분 ${KN[s.kind]} 넥라인 ${UPK(s) ? '돌파' : '이탈'}`, {body: `넥라인 ${fmt(s.neck)} · 2차 ${UPK(s) ? '저점' : '고점'} ${fmt(s.l2)} · RSI ${s.r1.toFixed(0)}→${s.r2.toFixed(0)}`});
     }
     if (added) { setLog(L); render(); }
   } catch (e) {}
