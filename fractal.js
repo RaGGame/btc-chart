@@ -908,7 +908,7 @@ function syncMiniTf() { document.querySelectorAll('#fxTfs button').forEach(b => 
 function drawMini(rows, endT, markT, MK) {
   $('fxMini').style.display = $('fxMiniR').style.display = 'block';
   const opt = {
-    layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 11},
+    layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 11, attributionLogo: false},
     grid: {vertLines: {visible: false}, horzLines: {color: '#1a1e27'}},
     rightPriceScale: {borderColor: '#262b36', minimumWidth: 64}, timeScale: {borderColor: '#262b36', timeVisible: true},
     localization: {priceFormatter: p => fmt(p, 0)}, autoSize: true, handleScroll: true, handleScale: true,

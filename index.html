@@ -127,7 +127,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
     <div id="stylePop"></div><div id="main"><div class="lg" id="lgMain">차트 불러오는 중…</div><canvas id="draw"></canvas><div id="histBar"><span id="histTxt"></span><button class="btn" id="histBack">현재 차트로 돌아가기</button></div><textarea id="txtIn" rows="1" placeholder="Enter 저장 · Shift+Enter 줄바꿈"></textarea></div>
     <div id="rsi"><div class="lg" id="lgRsi"></div><canvas id="drawR"></canvas></div>
   </div>
-  <aside id="side" class="open"><div id="fractalOut"></div></aside>
+  <aside id="side" class="open"><div id="fractalOut"></div><div style="font-size:10px;color:#4a4e59;padding:6px 10px">차트: <a href="https://www.tradingview.com/" target="_blank" rel="noopener" style="color:#4a4e59">TradingView Lightweight Charts</a></div></aside>
 </main>
 <footer>
   <div class="grp" id="ranges"></div>
@@ -172,7 +172,7 @@ let bars = [], live = [], mode = 'live', ws = null, loadingOlder = false, noMore
 
 // ---------- charts ----------
 const base = {
-  layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 12},
+  layout: {background: {type: 'solid', color: '#0e1117'}, textColor: '#8a91a0', fontSize: 12, attributionLogo: false},
   grid: {vertLines: {color: '#1a1e27'}, horzLines: {color: '#1a1e27'}},
   rightPriceScale: {borderColor: '#262b36', minimumWidth: 84},
   timeScale: {borderColor: '#262b36', timeVisible: true, secondsVisible: false, rightOffset: 8},
@@ -1112,7 +1112,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=37"></script>
+<script src="fractal.js?v=38"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
