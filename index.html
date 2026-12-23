@@ -85,6 +85,7 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
       <h4>기타</h4>
       <label><input type="checkbox" data-ind="vol"> 거래량</label>
       <label><input type="checkbox" data-ind="rsi"> RSI 14</label>
+      <label><input type="checkbox" data-ind="div"> RSI 다이버전스 색칠 (<span style="color:#2196f3">강세</span>·<span style="color:#ef5350">약세</span>)</label>
       <label><input type="checkbox" data-ind="hl"> 화면 고점·저점 표시</label>
     </div></div>
   <div class="sep"></div>
@@ -167,7 +168,7 @@ const c2t = c => (c - TZ) * 1000;
 
 let tf = store.get('tf', '15m'); if (!TF_MS[tf]) tf = '15m';
 let ctype = store.get('ctype', 'candle');
-let cfg = Object.assign({ma0: true, ma1: true, ma2: true, mat: 'vwma', vol: true, rsi: true, hl: true}, store.get('ind', {}));
+let cfg = Object.assign({ma0: true, ma1: true, ma2: true, mat: 'vwma', vol: true, rsi: true, hl: true, div: true}, store.get('ind', {}));
 let bars = [], live = [], mode = 'live', ws = null, loadingOlder = false, noMore = false, wsRetry = 0, pages = 0;
 
 // ---------- charts ----------
@@ -1107,12 +1108,47 @@ const api = {
 };
 window.BTCChart = api;
 
+// ---------- RSI 다이버전스 색칠 (트레이딩뷰 RSI 기본 다이버전스와 같은 규칙: 피벗 좌5·우5, 이전 피벗과 5~60봉) ----------
+// 강세(파랑): 가격 저점은 낮아졌는데 RSI 저점은 높아짐 / 약세(빨강): 가격 고점은 높아졌는데 RSI 고점은 낮아짐
+let divCache = {k: '', list: []};
+function divList() {
+  const n = bars.length, r = ind.rsi, key = n + '|' + (n && bars[0].time) + '|' + (n && bars[n - 1].time);
+  if (divCache.k === key) return divCache.list;
+  const LB = 5, list = [], last = n - 2; // 마지막(진행 중) 봉은 피벗 확정에 쓰지 않음
+  const isPiv = (i, hi) => { if (r[i] == null) return false; for (let j = i - LB; j <= i + LB; j++) { if (j === i) continue; if (r[j] == null) return false; if (hi ? r[j] > r[i] || (j > i && r[j] === r[i]) : r[j] < r[i] || (j > i && r[j] === r[i])) return false; } return true; };
+  let pl = -1, ph = -1;
+  for (let i = LB; i + LB <= last; i++) {
+    if (isPiv(i, false)) { if (pl >= 0 && i - pl >= 5 && i - pl <= 60 && r[i] > r[pl] && bars[i].low < bars[pl].low) list.push({t: 'bull', a: pl, b: i}); pl = i; }
+    if (isPiv(i, true)) { if (ph >= 0 && i - ph >= 5 && i - ph <= 60 && r[i] < r[ph] && bars[i].high > bars[ph].high) list.push({t: 'bear', a: ph, b: i}); ph = i; }
+  }
+  divCache = {k: key, list}; return list;
+}
+const DIVC = {bull: ['#2196f3', 'rgba(33,150,243,.28)'], bear: ['#ef5350', 'rgba(239,83,80,.28)']};
+api.addRsiOverlay((cx, g) => {
+  if (!cfg.div || !cfg.rsi) return; const r = ind.rsi;
+  divList().forEach(d => {
+    const A = g.toXY({t: bars[d.a].time, v: r[d.a]}), B = g.toXY({t: bars[d.b].time, v: r[d.b]}); if (!A || !B) return;
+    const [line, fill] = DIVC[d.t];
+    cx.beginPath(); cx.moveTo(A.x, A.y); // RSI 선과 두 피벗을 잇는 선 사이를 색칠
+    for (let i = d.a + 1; i < d.b; i++) { const P = g.toXY({t: bars[i].time, v: r[i]}); if (P) cx.lineTo(P.x, P.y); }
+    cx.lineTo(B.x, B.y); cx.closePath(); cx.fillStyle = fill; cx.fill();
+    cx.strokeStyle = line; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke();
+  });
+});
+api.addOverlay((cx, g) => {
+  if (!cfg.div) return;
+  divList().forEach(d => {
+    const k = d.t === 'bull' ? 'low' : 'high', A = g.toXY({t: bars[d.a].time, p: bars[d.a][k]}), B = g.toXY({t: bars[d.b].time, p: bars[d.b][k]}); if (!A || !B) return;
+    cx.strokeStyle = DIVC[d.t][0]; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke();
+  });
+});
+
 $('histBack').addEventListener('click', () => api.showLive());
 syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=39"></script>
+<script src="fractal.js?v=40"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>

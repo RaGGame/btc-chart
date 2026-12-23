@@ -207,13 +207,13 @@ function matchC(Q,qC,qR,W,A,L,tol,lam,D,Bk,want){const {t:qt,y:qy,k:qk}=Q,m=qt.l
   return {f:piv+sh+1.2*rs,us:want?Array.from(us):null,piv,sh,rs};}
 function legC(o,h,l,c,r,qs,qe,hz,top){const TH=.2,TOL=.08,LAM=.3,W=qe-qs+1,N=c.length;
   const qA=prepC(o,h,l,c,r,qs,W,bufC(W)),Q=zzC(qA.H,qA.L,qA.C,W,TH),qC=Float64Array.from(qA.C),qR=Float64Array.from(qA.R),m=Q.t.length;
-  const LENS=[.75,.85,.93,1,1.08,1.17,1.3].map(f=>Math.round(W*f)),Lmax=Math.max(...LENS),A=bufC(Lmax);
+  const pr=x=>{const f=Math.floor(x),d=x-f;return Math.abs(d-.5)<1e-9?(f%2?f+1:f):Math.round(x);},LENS=[.75,.85,.93,1,1.08,1.17,1.3].map(f=>pr(W*f)) /* 파이썬 round(짝수 쪽)와 같게 */,Lmax=Math.max(...LENS),A=bufC(Lmax);
   const D=[],Bk=[];for(let a=0;a<m;a++){D.push(new Float64Array(Lmax));Bk.push(new Int32Array(Lmax));}
-  const all=[];let cnt=0;const stp=qs>60000?2:1; // 15m처럼 길면 2봉 간격으로 훑고 좋은 곳 주변 다시 봄
+  const all=[];let cnt=0;const stp=Math.max(qs>60000?2:1,Math.floor(W/40)); // 15m처럼 길면 2봉 간격으로 훑고 좋은 곳 주변 다시 봄
   const ev=(s,L)=>{prepC(o,h,l,c,r,s,L,A);const x=matchC(Q,qC,qR,W,A,L,TOL,LAM,D,Bk,false);cnt++;return x?x.f:1e9;};
   LENS.forEach((L,li)=>{const sEnd=Math.min(qs-L-W,N-L-hz);
     for(let s=219;s<sEnd;s+=stp){const f=ev(s,L);if(f<1e9)all.push([f,s,L,sEnd]);if((cnt&32767)===0)postMessage({p:(li+s/qs)/LENS.length});}});
-  if(stp>1){all.sort((a,b)=>a[0]-b[0]);const add=[];for(const [f,s,L,sEnd] of all.slice(0,4000))for(const z of [s-1,s+1])if(z>=219&&z<sEnd){const g=ev(z,L);if(g<1e9)add.push([g,z,L]);}all.push(...add);}
+  if(stp>1){all.sort((a,b)=>a[0]-b[0]);const add=[];for(const [f,s,L,sEnd] of all.slice(0,4000))for(let dz=1-stp;dz<stp;dz++){const z=s+dz;if(dz&&z>=219&&z<sEnd){const g=ev(z,L);if(g<1e9)add.push([g,z,L]);}}all.push(...add);}
   all.sort((a,b)=>a[0]-b[0]);const picked=[];
   for(const [f,s0,L] of all){if(picked.every(p=>s0+L<=p.s||p.s+p.L<=s0)){prepC(o,h,l,c,r,s0,L,A);const x=matchC(Q,qC,qR,W,A,L,TOL,LAM,D,Bk,true);
       picked.push({s:s0,e:s0+L-1,L,d:f,piv:x.piv,sh:x.sh,rs:x.rs,us:x.us.map(u=>s0+u),kind:Q.k.slice(),rank:picked.length+1});}
@@ -223,7 +223,7 @@ onmessage=e=>{
   const {c,h,l,v,o,qs,qe,hz,mat,top}=e.data,useRG=false, N=c.length, win=qe-qs+1;
   const ma=[20,100,200].map(n=>mat==='wma'?wma(c,n):vwma(c,v,n));
   const r=rsi(c,14);
-  if(win<=60&&o){ // 짧은 구간(60봉 이하) = 방식 C: 꼭짓점 하나씩 맞추기 (research/leg.py·v13_leg.py와 동일)
+  if(o){ // 모든 구간 = 방식 C(사용자 12/23 "c로 ㄱㄱ", B 코드는 아래 그대로 남김·git 7e9fb95): 꼭짓점 하나씩 맞추기 (research/leg.py·v13_leg.py와 동일)
     const R=legC(o,h,l,c,r,qs,qe,hz,top);
     postMessage({done:true,picked:R.picked,mode:'C',qpv:R.Q,ma:ma.map(a=>Array.from(a)),rsi:Array.from(r),count:R.count});return;}
   // 검색 방식 "그림 우선(v7)" (사용자 12/17 "무조건 그림"): 차트에 겹쳐 봤을 때 봉·RSI가 가장 잘 겹치는 순서
