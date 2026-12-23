@@ -6,7 +6,7 @@
 const api = window.BTCChart;
 const REST = 'https://fapi.binance.com';
 const BIN_TF = {'15m': 1, '1h': 1, '4h': 1}; // data/<tf>.bin: 2020-01부터 (int32 분, float32 시고저종량)
-const DEF_WIN = {'5m': 192, '15m': 192, '1h': 240, '4h': 120, '1d': 60};
+const DEF_WIN = {'5m': 192, '15m': 192, '1h': 240, '4h': 120, '1d': 60, '1w': 40};
 const TOP = 5;
 // 점수 가중치: 2021~2023 학습 / 2024~ 검증 (1시간·15분 약 3,500구간), 기준 = 찾은 과거 구간의 이후 가격·RSI 경로가 실제 이후 경로와 얼마나 비슷했나
 //   상위 5개 이후 경로 상관: 무작위 과거 구간 0.00, 이전 가중치 0.031, 아래 가중치 0.038 (차이는 작음, RSI 경로 쪽만 무작위보다 뚜렷이 비슷)
@@ -65,7 +65,7 @@ api.panel.innerHTML = `<div id="fx">
   <div class="bar" id="fxBar"><i></i></div>
   <div class="msg" id="fxMsg"></div>
   <div id="fxSum"></div>
-  <div id="fxTfs" class="row" style="display:none;margin:8px 0 0;gap:2px">${[["5m","5분"],["15m","15분"],["1h","1시간"],["4h","4시간"],["1d","1일"]].map(([v,l]) => `<button class="tfb" data-mtf="${v}">${l}</button>`).join("")}</div>
+  <div id="fxTfs" class="row" style="display:none;margin:8px 0 0;gap:2px">${[["5m","5분"],["15m","15분"],["1h","1시간"],["4h","4시간"],["1d","1일"],["1w","1주"]].map(([v,l]) => `<button class="tfb" data-mtf="${v}">${l}</button>`).join("")}</div>
   <div id="fxMini"></div><div id="fxMiniR"></div>
   <div id="fxList" style="margin-top:8px"></div>
   <div id="fxFav"></div>
@@ -682,7 +682,7 @@ const FKEY = 'btc_fx_favs';
 const favOrd = f => f.pos != null ? f.pos : -f.saved; // 순서: 끌어서 바꾼 위치, 없으면 최신순
 const favs = () => { try { return JSON.parse(localStorage.getItem(FKEY) || '[]'); } catch (e) { return []; } };
 const setFavs = a => { try { localStorage.setItem(FKEY, JSON.stringify(a)); } catch (e) { msg('브라우저 저장소에 저장하지 못했어요.'); } };
-const TFL = {'5m': '5분', '15m': '15분', '1h': '1시간', '4h': '4시간', '1d': '1일'};
+const TFL = {'5m': '5분', '15m': '15분', '1h': '1시간', '4h': '4시간', '1d': '1일', '1w': '1주'};
 function favKey(i) { if (!last || !last.res[i]) return null; return `${last.tf}|${last.H.t[last.qs]}|${last.H.t[last.qe]}|${last.H.t[last.res[i].e]}`; }
 function toggleFav(i) {
   const k = favKey(i); if (!k) return;
