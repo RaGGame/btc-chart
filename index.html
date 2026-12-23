@@ -465,12 +465,27 @@ $('ranges').addEventListener('click', async e => {
 });
 $('goDate').addEventListener('change', async e => {
   if (!e.target.value) return;
-  const [y, m, d] = e.target.value.split('-').map(Number), target = new Date(y, m - 1, d).getTime();
+  const [y, m, d] = e.target.value.split('-').map(Number), target = new Date(y, m - 1, d).getTime(), T = TF_MS[tf], myTf = tf;
   msg('불러오는 중…');
-  while (bars.length && bars[0].time > target && await loadOlder()) {}
+  if (mode !== 'live') api.showLive();
+  // 이어 붙여 닿을 수 있으면 그대로 과거를 붙이고, 너무 멀면 그 날짜 앞뒤 3000봉만 따로 받아 과거 구간 보기로
+  const reach = bars.length ? bars[0].time - (MAX_PAGES - pages) * 1500 * T : Infinity;
+  if (target >= reach) {
+    while (bars.length && bars[0].time > target) { if (loadingOlder) { await new Promise(r => setTimeout(r, 150)); continue; } if (!await loadOlder()) break; }
+  }
+  if (bars.length && bars[0].time > target) {
+    try {
+      const before = await klines({endTime: target - 1}), after = await klines({startTime: target});
+      if (myTf !== tf) return;
+      const arr = before.concat(after.filter(b => !before.length || b.time > before[before.length - 1].time));
+      if (!arr.length) { msg('그 날짜 데이터가 없어요 (바이낸스 선물 상장 이전)'); return; }
+      let i = arr.findIndex(b => b.time >= target); if (i < 0) i = arr.length - 1;
+      showHistory(arr, i - 60, i + 90, `${e.target.value} 부근 보기`); msg(''); return;
+    } catch (er) { msg('불러오지 못했어요: ' + er.message); return; }
+  }
   let i = bars.findIndex(b => b.time >= target);
   if (i < 0) i = bars.length - 1;
-  msg(bars[0].time > target ? '그 날짜까지는 불러오지 못해서 가장 오래된 곳으로 이동했어요' : '');
+  msg('');
   main.timeScale().setVisibleLogicalRange({from: i - 60, to: i + 90});
 });
 let scaleMode = 0;
@@ -1151,7 +1166,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick();
 }
 </script>
-<script src="fractal.js?v=41"></script>
+<script src="fractal.js?v=42"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
