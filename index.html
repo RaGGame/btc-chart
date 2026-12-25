@@ -525,19 +525,68 @@ const tog = Object.assign({magnet: false, keep: false, lock: false, hide: false}
 drawings.forEach((d, i) => d.id = d.id || Date.now() + i);
 // 되돌리기(Ctrl+Z)·다시 실행(Ctrl+Y): 바뀔 때마다 상태를 쌓아 둠
 const undoH = [JSON.stringify(drawings)]; let undoP = 0;
+// ---------- 그림 자동 동기화 (즐겨찾기와 같은 비공개 Gist, 파일 btc-chart-drawings.json) ----------
+// 그림마다 u(마지막 수정 시각), 지운 그림은 btc_draw_del에 {id: 지운 시각}. 합칠 땐 양쪽을 다 모으고 더 최근 것만 남김 → 빈 목록이 다른 기기 그림을 덮지 않음
+const DFILE = 'btc-chart-drawings.json';
+let drawSnap = new Map(drawings.map(d => [d.id, JSON.stringify(d)])), drawPushT = null, drawState = '';
+const drawDels = () => store.get('draw_del', {});
+function stampDraw() { // 바뀐 그림에 시각 찍기, 사라진 그림은 지운 기록
+  const now = Date.now(), seen = new Set(), del = drawDels();
+  drawings.forEach(d => { seen.add(d.id); const {u, ...rest} = d, old = drawSnap.get(d.id); if (old == null || old !== JSON.stringify({...rest, u: JSON.parse(old).u})) d.u = now; });
+  let dc = false; drawSnap.forEach((_, id) => { if (!seen.has(id)) { del[id] = now; dc = true; } });
+  if (dc) store.set('draw_del', del);
+  drawSnap = new Map(drawings.map(d => [d.id, JSON.stringify(d)]));
+}
+function mergeDraw(remote) {
+  const del = {...(remote.deleted || {})}; Object.entries(drawDels()).forEach(([k, t]) => del[k] = Math.max(del[k] || 0, t));
+  const m = new Map();
+  [...(remote.drawings || []), ...drawings].forEach(d => { const o = m.get(d.id); if (!o || (o.u || 0) < (d.u || 0)) m.set(d.id, d); });
+  const list = [...m.values()].filter(d => !(del[d.id] >= (d.u || 0))).sort((a, b) => a.id - b.id);
+  store.set('draw_del', del); return {drawings: list, deleted: del};
+}
+async function drawGh(path, opt = {}) {
+  const S = JSON.parse(localStorage.getItem('btc_fx_sync') || '{}');
+  const r = await fetch('https://api.github.com' + path, {...opt, headers: {Authorization: 'Bearer ' + S.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'}});
+  if (!r.ok) throw new Error('GitHub ' + r.status); return r.json();
+}
+async function drawRemote(gid) { const g = await drawGh('/gists/' + gid), f = g.files[DFILE]; let t = f ? f.content : '{}'; if (f && f.truncated) t = await (await fetch(f.raw_url)).text(); return JSON.parse(t || '{}'); }
+function applyDraw(list) {
+  const j = JSON.stringify(list); if (j === JSON.stringify(drawings)) return;
+  drawings = list; if (!drawings.some(d => d.id === sel)) sel = null; temp = null;
+  store.set('drawings', drawings); drawSnap = new Map(drawings.map(d => [d.id, JSON.stringify(d)]));
+  undoH.splice(undoP + 1); undoH.push(j); undoP = undoH.length - 1;
+}
+let drawBusy = false;
+async function drawSync(push) {
+  let S; try { S = JSON.parse(localStorage.getItem('btc_fx_sync') || '{}'); } catch (e) { return; }
+  if (!S.token || !S.gist || drawBusy) return; drawBusy = true;
+  try {
+    const remote = await drawRemote(S.gist), m = mergeDraw(remote);
+    if (down || drag) { drawBusy = false; return; } // 그리는 중이면 다음 번에
+    applyDraw(m.drawings);
+    if (push || JSON.stringify(m.drawings) !== JSON.stringify(remote.drawings || []) || JSON.stringify(m.deleted) !== JSON.stringify(remote.deleted || {}))
+      await drawGh('/gists/' + S.gist, {method: 'PATCH', body: JSON.stringify({files: {[DFILE]: {content: JSON.stringify(m)}}})});
+    drawState = '';
+  } catch (e) { drawState = '그림 동기화 실패: ' + e.message; console.warn(drawState); }
+  drawBusy = false;
+}
+const drawPush = () => { clearTimeout(drawPushT); drawPushT = setTimeout(() => drawSync(true), 1500); };
+addEventListener('focus', () => drawSync(false));
+setInterval(() => { if (document.visibilityState === 'visible') drawSync(false); }, 60000);
 const save = () => {
+  stampDraw();
   store.set('drawings', drawings);
   const j = JSON.stringify(drawings);
   if (j === undoH[undoP]) return;
   undoH.splice(undoP + 1); undoH.push(j);
   if (undoH.length > 200) undoH.shift();
-  undoP = undoH.length - 1;
+  undoP = undoH.length - 1; drawPush();
 };
 function undoRedo(step) {
   const p = undoP + step; if (p < 0 || p >= undoH.length) return;
   undoP = p; drawings = JSON.parse(undoH[p]); temp = null; drag = null;
   if (!drawings.some(d => d.id === sel)) sel = null;
-  store.set('drawings', drawings);
+  stampDraw(); store.set('drawings', drawings); drawPush();
 }
 const plotW = () => main.timeScale().width();
 // 화면 좌표 <-> (시간 ms, 가격). 시간으로 저장해서 타임프레임을 바꿔도 같은 자리에 남음
@@ -1118,6 +1167,7 @@ const api = {
   startZone: () => setTool('zone'),
   addOverlay: f => overlays.push(f),
   addRsiOverlay: f => overlaysR.push(f),       // RSI 칸 위에 그리기 (cx, {toXY({t, v})})          // 메인 차트 위에 그리기 (cx, helpers)
+  drawSync: () => drawSync(true),
   fmt, t2c, TF_MS, tfLabel: () => TFS.find(x => x[0] === tf)[1],
   charts: {main, rsi: rsiChart, candle, rsiSeries: rsiS},
 };
@@ -1163,10 +1213,10 @@ api.addRsiOverlay((cx, g) => {
 
 $('histBack').addEventListener('click', () => api.showLive());
 syncMenus(); syncTog(); applyInd();
-load(); ticker(); tick();
+load(); ticker(); tick(); setTimeout(() => drawSync(false), 1500);
 }
 </script>
-<script src="fractal.js?v=42"></script>
+<script src="fractal.js?v=43"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>

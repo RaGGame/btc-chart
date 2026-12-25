@@ -780,7 +780,7 @@ async function syncConnect(token) {
     }
     if (!gist) gist = (await gh('/gists', {method: 'POST', body: JSON.stringify({public: false, description: 'btc-chart 즐겨찾기', files: {[GFILE]: {content: JSON.stringify({favs: [], deleted: {}})}}})})).id;
     setSync({token, gist});
-    await syncPull(); syncPush();
+    await syncPull(); syncPush(); api.drawSync && api.drawSync();
   } catch (e) { setSync({}); syncState = ''; renderFavs(); msg('동기화 연결 실패: ' + e.message); }
 }
 function syncDisconnect() { setSync({}); syncState = ''; renderFavs(); }
