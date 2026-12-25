@@ -631,6 +631,7 @@ function toXY(q) {
   return x == null || y == null ? null : {x, y};
 }
 const yOf = p => paneS().priceToCoordinate(p);
+const xOfT = t => bars.length ? l2x(main.timeScale(), (t - bars[0].time) / TF_MS[tf]) : null;
 function resizeCv() {
   const r = $('main').getBoundingClientRect(), d = devicePixelRatio || 1;
   cv.width = r.width * d; cv.height = r.height * d; cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px';
@@ -656,7 +657,7 @@ const DASH = {dash: [8, 5], dot: [2, 4]};
 const PAL = ['#ffeb00', '#ffffff', '#42a5f5', '#26a69a', '#ef5350', '#ab47bc', '#ff9800', '#9e9e9e'];
 const dstyle = Object.assign({c: null, w: null, ls: null}, store.get('dstyle', {})); if (dstyle.c === '#f0b90b') dstyle.c = '#ffeb00';
 document.documentElement.style.setProperty('--sc', dstyle.c || '#f0b90b');
-const COL = {line: '#ffeb00', ray: '#ffeb00', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', fibx: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
+const COL = {line: '#ffeb00', ray: '#ffeb00', hline: '#42a5f5', hray: '#42a5f5', vline: '#42a5f5', fib: '#ff9800', fibx: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
 const FONT = '12px "Segoe UI","Malgun Gothic",sans-serif';
 function dot(P, c) { cx.fillStyle = c; cx.beginPath(); cx.arc(P.x, P.y, 3.5, 0, 7); cx.fill(); }
 function box(x, y, lines, bg, align = 'center') {
@@ -712,6 +713,11 @@ function drawOne(d, hi) {
     });
     cx.strokeStyle = c; cx.setLineDash([4, 4]); cx.lineWidth = 1;
     cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke(); cx.setLineDash([]);
+  } else if (d.type === 'vline') { // 수직선: 위 차트·RSI 칸 모두에 그림, 아래에 시각
+    const x = xOfT(d.t); if (x == null) return; const H = cx.canvas.height;
+    cx.lineWidth = (d.w || 1.5) + (hi ? 1 : 0); cx.setLineDash(dash); cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, H); cx.stroke(); cx.setLineDash([]);
+    if (PANE !== 'rsi') { const z = n => String(n).padStart(2, '0'), D = new Date(d.t + TZ * 1000), tx = `${z(D.getUTCMonth() + 1)}-${z(D.getUTCDate())} ${z(D.getUTCHours())}:${z(D.getUTCMinutes())}`;
+      cx.font = FONT; const w = cx.measureText(tx).width + 8; const yb = cv.clientHeight - 48; cx.fillStyle = c; cx.fillRect(x - w / 2, yb, w, 16); cx.fillStyle = '#111'; cx.textAlign = 'center'; cx.fillText(tx, x, yb + 12); cx.textAlign = 'left'; }
   } else if (d.type === 'fibx') { // 추세 기반 피보나치 확장: A→B 추세, C에서 같은 폭 비율로 위(아래)
     const A = toXY(d.a), B = toXY(d.b), C = d.c ? toXY(d.c) : null; if (!A || !B) return;
     cx.setLineDash([4, 4]); cx.lineWidth = 1; cx.strokeStyle = c;
@@ -844,7 +850,7 @@ function frame() {
         }
       }
       withPane('rsi', () => { // RSI 칸에 그린 것
-        if (!tog.hide) drawings.forEach(d => { if (d.pane === 'rsi') drawOne(d, sel === d.id); });
+        if (!tog.hide) drawings.forEach(d => { if (d.pane === 'rsi' || d.type === 'vline') drawOne(d, sel === d.id); });
         if (temp && temp.pane === 'rsi') drawOne(temp, false);
         if (ruler && ruler.pane === 'rsi') { const A = toXY(ruler.a), B = toXY(ruler.b); if (A && B) rangeInfo(ruler.a, ruler.b, A, B); }
       });
@@ -869,6 +875,7 @@ function hit(P) {
     if (d.type === 'line' || d.type === 'ray') { const A = toXY(d.a), B = toXY(d.b); if (A && B) dist = segDist(P, A, d.type === 'ray' ? rayEnd(A, B) : B); }
     else if (d.type === 'hline' || d.type === 'hray') { const y = yOf(d.p), x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0; if (y != null && P.x >= x0 - 4) dist = Math.abs(P.y - y); }
     else if (d.type === 'fib') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) - 4) dist = Math.min(...FIB.map(f => Math.abs(P.y - (yOf(d.b.p - (d.b.p - d.a.p) * f) ?? -1e9)))); }
+    else if (d.type === 'vline') { const x = xOfT(d.t); if (x != null) dist = Math.abs(P.x - x); }
     else if (d.type === 'fibx') { const A = toXY(d.a), B = toXY(d.b), C = d.c && toXY(d.c); if (A && B) dist = segDist(P, A, B); if (C) { dist = Math.min(dist, segDist(P, B, C)); if (P.x >= C.x - 4) dist = Math.min(dist, ...FIBX.map(f => Math.abs(P.y - (yOf(fxP(d, f)) ?? -1e9)))); } }
     else if (d.type === 'rect' && rectEdge(d, P)) dist = 0;
     else if (d.type === 'range' || d.type === 'rect') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) && P.x <= Math.max(A.x, B.x) && P.y >= Math.min(A.y, B.y) && P.y <= Math.max(A.y, B.y)) dist = 0; }
@@ -894,7 +901,7 @@ function finish(d) {
     zoneHooks.forEach(f => { try { f(api.zone) } catch (e) { console.error(e) } });
     return;
   }
-  if (PANE === 'rsi') d.pane = 'rsi';
+  if (PANE === 'rsi' && d.type !== 'vline') d.pane = 'rsi';
   if (dstyle.c) d.c = dstyle.c; if (dstyle.w) d.w = dstyle.w; if (dstyle.ls) d.ls = dstyle.ls;
   d.id = Date.now(); drawings.push(d); save(); temp = null; sel = d.id;
   if (!tog.keep) setTool('cursor');
@@ -909,6 +916,7 @@ paneOn('pointerdown', e => {
   down = true; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) {}
   if (tool === 'hline') finish({type: 'hline', p: p.p});
   else if (tool === 'hray') finish({type: 'hray', t: p.t, p: p.p});
+  else if (tool === 'vline') { finish({type: 'vline', t: p.t}); }
   else if (tool === 'brush') temp = {type: 'brush', pts: [posOf(e, false)], pane: PANE === 'rsi' ? 'rsi' : undefined};
   else if (tool === 'ruler') { // 자: 첫 클릭 = 시작 꼭짓점, 두 번째 클릭 = 끝 꼭짓점
     if (!ruler) ruler = {a: p, b: p, pane: PANE === 'rsi' ? 'rsi' : undefined};
@@ -1062,6 +1070,7 @@ function dragMove(e) {
   else if (handle) d[handle] = p;
   else if (d.type === 'hline') d.p = o.p + dp;
   else if (d.type === 'hray') { d.t = o.t + dt; d.p = o.p + dp; }
+  else if (d.type === 'vline') d.t = o.t + dt;
   else if (d.type === 'brush') d.pts = o.pts.map(q => mv(q, dt, dp));
   else { if (o.a) d.a = mv(o.a, dt, dp); if (o.b) d.b = mv(o.b, dt, dp); if (o.c) d.c = mv(o.c, dt, dp); }
 }
@@ -1102,7 +1111,7 @@ $('tools').addEventListener('click', e => {
   if (b.dataset.act === 'clear' && drawings.length) { drawings = []; sel = null; ruler = null; save(); }
 });
 // 선·피보나치 도구 묶음: 버튼 하나 + 마우스 올리면 오른쪽 작은 화살표 → 종류 고르기. 마지막에 고른 게 버튼에 남음
-const TGRP = {"line": ["line", "ray", "hline", "hray"], "fib": ["fib", "fibx"]}, TICON = {"line": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L20 4\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"20\" cy=\"4\" r=\"1.6\"/></svg>", "ray": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L22 2\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"11\" cy=\"13\" r=\"1.6\"/></svg>", "hline": "<svg viewBox=\"0 0 24 24\"><path d=\"M2 12h20\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\"/></svg>", "hray": "<svg viewBox=\"0 0 24 24\"><path d=\"M6 12h16\"/><circle cx=\"6\" cy=\"12\" r=\"1.6\"/></svg>", "fib": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 5h18M3 10h18M3 14h18M3 19h18\" stroke-dasharray=\"2 2\"/><path d=\"M5 19L19 5\"/></svg>", "fibx": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 4h18M3 8h18M3 12h18\" stroke-dasharray=\"2 2\"/><path d=\"M4 21l6-9 4 5 6-12\"/></svg>"}, TNAME = {"line": "추세선", "ray": "연장선", "hline": "수평선 (Alt+H)", "hray": "수평 레이 (Alt+J)", "fib": "피보나치 되돌림", "fibx": "추세 기반 피보나치 확장 (클릭 3번)"};
+const TGRP = {"line": ["line", "ray", "hline", "hray", "vline"], "fib": ["fib", "fibx"]}, TICON = {"line": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L20 4\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"20\" cy=\"4\" r=\"1.6\"/></svg>", "ray": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L22 2\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"11\" cy=\"13\" r=\"1.6\"/></svg>", "hline": "<svg viewBox=\"0 0 24 24\"><path d=\"M2 12h20\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\"/></svg>", "vline": "<svg viewBox=\"0 0 24 24\"><path d=\"M12 2v20\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\"/></svg>", "hray": "<svg viewBox=\"0 0 24 24\"><path d=\"M6 12h16\"/><circle cx=\"6\" cy=\"12\" r=\"1.6\"/></svg>", "fib": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 5h18M3 10h18M3 14h18M3 19h18\" stroke-dasharray=\"2 2\"/><path d=\"M5 19L19 5\"/></svg>", "fibx": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 4h18M3 8h18M3 12h18\" stroke-dasharray=\"2 2\"/><path d=\"M4 21l6-9 4 5 6-12\"/></svg>"}, TNAME = {"line": "추세선", "ray": "연장선", "hline": "수평선 (Alt+H)", "hray": "수평 레이 (Alt+J)", "vline": "수직선 (Alt+V)", "fib": "피보나치 되돌림", "fibx": "추세 기반 피보나치 확장 (클릭 3번)"};
 const grpOf = t => Object.keys(TGRP).find(g => TGRP[g].includes(t));
 function setGrpBtn(t) {
   const g = grpOf(t); if (!g) return; const b = document.querySelector(`.tgrp[data-grp="${g}"] button`); if (!b || b.dataset.tool === t) return;
@@ -1157,10 +1166,11 @@ let clip = null, lastPos = null, pasteN = 0;
 paneOn('pointermove', e => { lastPos = {pane: PANE, ...local(e)}; });
 paneOn('pointermove', e => { lastPos = {pane: PANE, ...local(e)}; }, undefined, true);
 ['main', 'rsi'].forEach(id => $(id).addEventListener('pointerleave', () => { lastPos = null; }));
-function refPt(d) { return d.type === 'hline' ? {t: 0, p: d.p} : d.type === 'hray' ? {t: d.t, p: d.p} : d.type === 'brush' ? d.pts[0] : d.a; }
+function refPt(d) { return d.type === 'vline' ? {t: d.t, p: 0} : d.type === 'hline' ? {t: 0, p: d.p} : d.type === 'hray' ? {t: d.t, p: d.p} : d.type === 'brush' ? d.pts[0] : d.a; }
 function shiftD(d, dt, dp) {
   if (d.type === 'hline') d.p += dp;
   else if (d.type === 'hray') { d.t += dt; d.p += dp; }
+  else if (d.type === 'vline') d.t += dt;
   else if (d.type === 'brush') d.pts = d.pts.map(q => mv(q, dt, dp));
   else { if (d.a) d.a = mv(d.a, dt, dp); if (d.b) d.b = mv(d.b, dt, dp); if (d.c) d.c = mv(d.c, dt, dp); }
 }
@@ -1191,6 +1201,7 @@ addEventListener('keydown', e => {
   }
   if (e.altKey && e.key.toLowerCase() === 'h') { e.preventDefault(); setTool('hline'); }
   if (e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setTool('hray'); }
+  if (e.altKey && e.key.toLowerCase() === 'v') { e.preventDefault(); setTool('vline'); }
 });
 
 // ---------- 확장용 API (유사 프랙탈 기능을 여기에 붙임) ----------
@@ -1266,7 +1277,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick(); setTimeout(() => drawSync(false), 1500);
 }
 </script>
-<script src="fractal.js?v=46"></script>
+<script src="fractal.js?v=47"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
