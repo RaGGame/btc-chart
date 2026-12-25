@@ -688,7 +688,7 @@ function drawOne(d, hi) {
   } else if (d.type === 'hline' || d.type === 'hray') {
     const y = yOf(d.p); if (y == null) return;
     const x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0;
-    cx.lineWidth = (d.w || 1.5) + (hi ? 1 : 0); cx.setLineDash(d.ls ? dash : d.type === 'hline' ? [6, 4] : []);
+    cx.lineWidth = (d.w || 1.5) + (hi ? 1 : 0); cx.setLineDash(dash);
     cx.beginPath(); cx.moveTo(x0, y); cx.lineTo(plotW(), y); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = c; cx.font = FONT; cx.fillText(fmt(d.p), plotW() - 72, y - 5);
     if (d.type === 'hray') dot({x: x0, y}, c);
@@ -1216,7 +1216,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick(); setTimeout(() => drawSync(false), 1500);
 }
 </script>
-<script src="fractal.js?v=43"></script>
+<script src="fractal.js?v=44"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
