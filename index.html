@@ -37,6 +37,14 @@ main{flex:1;display:flex;min-height:0}
 .tools button:hover{color:var(--ink);background:var(--hov)}
 .tools button.on{color:var(--acc);background:var(--hov)}
 .tools svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tgrp{position:relative;flex:none}
+.tgrp .tarr{position:absolute;right:-5px;top:50%;width:9px;height:18px;margin-top:-9px;cursor:pointer;display:none;border-radius:2px}
+.tgrp .tarr::after{content:'';position:absolute;left:2px;top:6px;border:3px solid transparent;border-left:4px solid var(--mute)}
+.tgrp:hover .tarr{display:block}.tgrp .tarr:hover{background:var(--hov)}.tgrp .tarr:hover::after{border-left-color:var(--ink)}
+#tfly{position:fixed;z-index:60;display:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px;box-shadow:0 6px 18px rgba(0,0,0,.5);min-width:190px}
+#tfly button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:var(--ink);padding:6px 10px;border-radius:4px;cursor:pointer;font-size:13px;text-align:left}
+#tfly button:hover{background:var(--hov)}#tfly button.on{color:var(--acc)}
+#tfly svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .tools #styleBtn{color:var(--sc,#f0b90b)}
 #stylePop{position:fixed;z-index:40;display:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);width:176px;font-size:12px;color:var(--mute)}
 #stylePop .row{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
@@ -99,15 +107,13 @@ aside h3{margin:0 0 8px;font-size:14px}aside p{color:var(--mute);font-size:12px;
   <div class="st" id="st"><i></i><span>연결 중</span></div>
 </header>
 <main>
+  <div id="tfly"></div>
   <div class="tools" id="tools">
     <button data-tool="cursor" class="on" title="커서 (Esc) · Shift+클릭: 측정"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></button>
     <button data-tool="zone" title="유사 프랙탈: 구간 드래그로 찾기 · 다시 누르면 끄기"><svg viewBox="0 0 24 24"><path d="M6 3v18M18 3v18"/><path d="M6 12h12" stroke-dasharray="2 2"/><path d="M9 9l-3 3 3 3M15 9l3 3-3 3"/></svg></button>
     <hr>
-    <button data-tool="line" title="추세선"><svg viewBox="0 0 24 24"><path d="M4 20L20 4"/><circle cx="4" cy="20" r="1.6"/><circle cx="20" cy="4" r="1.6"/></svg></button>
-    <button data-tool="ray" title="연장선 (오른쪽으로 연장)"><svg viewBox="0 0 24 24"><path d="M4 20L22 2"/><circle cx="4" cy="20" r="1.6"/><circle cx="11" cy="13" r="1.6"/></svg></button>
-    <button data-tool="hline" title="수평선 (Alt+H)"><svg viewBox="0 0 24 24"><path d="M2 12h20"/><circle cx="12" cy="12" r="1.6"/></svg></button>
-    <button data-tool="hray" title="수평 레이 (Alt+J)"><svg viewBox="0 0 24 24"><path d="M6 12h16"/><circle cx="6" cy="12" r="1.6"/></svg></button>
-    <button data-tool="fib" title="피보나치 되돌림"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 10h18M3 14h18M3 19h18" stroke-dasharray="2 2"/><path d="M5 19L19 5"/></svg></button>
+    <div class="tgrp" data-grp="line"><button data-tool="line" title="추세선"><svg viewBox="0 0 24 24"><path d="M4 20L20 4"/><circle cx="4" cy="20" r="1.6"/><circle cx="20" cy="4" r="1.6"/></svg></button><i class="tarr" title="선 종류 고르기"></i></div>
+    <div class="tgrp" data-grp="fib"><button data-tool="fib" title="피보나치 되돌림"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 10h18M3 14h18M3 19h18" stroke-dasharray="2 2"/><path d="M5 19L19 5"/></svg></button><i class="tarr" title="피보나치 종류 고르기"></i></div>
     <button data-tool="rect" title="사각형"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
     <button data-tool="brush" title="브러시"><svg viewBox="0 0 24 24"><path d="M3 17c3-6 5 2 8-3s4-8 6-6 1 6 4 5"/></svg></button>
     <button data-tool="text" title="텍스트"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v15"/></svg></button>
@@ -520,6 +526,8 @@ function paneOn(type, fn, opts, canvas) { // 두 칸에 같은 이벤트 처리 
   [['main', canvas ? cv : $('main')], ['rsi', canvas ? $('drawR') : $('rsi')]].forEach(([p, el]) => el.addEventListener(type, e => withPane(p, () => fn(e)), opts));
 }
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+const FIBX = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.414, 1.618, 2, 2.618]; // 추세 기반 확장: 가격 = C + (B - A) × 비율
+const fxP = (d, f) => d.c.p + (d.b.p - d.a.p) * f;
 let tool = 'cursor', drawings = store.get('drawings', []), temp = null, ruler = null, measuring = false, sel = null, down = false;
 const tog = Object.assign({magnet: false, keep: false, lock: false, hide: false}, store.get('tog', {}));
 drawings.forEach((d, i) => d.id = d.id || Date.now() + i);
@@ -648,7 +656,7 @@ const DASH = {dash: [8, 5], dot: [2, 4]};
 const PAL = ['#ffeb00', '#ffffff', '#42a5f5', '#26a69a', '#ef5350', '#ab47bc', '#ff9800', '#9e9e9e'];
 const dstyle = Object.assign({c: null, w: null, ls: null}, store.get('dstyle', {})); if (dstyle.c === '#f0b90b') dstyle.c = '#ffeb00';
 document.documentElement.style.setProperty('--sc', dstyle.c || '#f0b90b');
-const COL = {line: '#ffeb00', ray: '#ffeb00', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
+const COL = {line: '#ffeb00', ray: '#ffeb00', hline: '#42a5f5', hray: '#42a5f5', fib: '#ff9800', fibx: '#ff9800', range: '#42a5f5', rect: '#42a5f5', brush: '#ffffff', text: '#ffffff'};
 const FONT = '12px "Segoe UI","Malgun Gothic",sans-serif';
 function dot(P, c) { cx.fillStyle = c; cx.beginPath(); cx.arc(P.x, P.y, 3.5, 0, 7); cx.fill(); }
 function box(x, y, lines, bg, align = 'center') {
@@ -704,6 +712,20 @@ function drawOne(d, hi) {
     });
     cx.strokeStyle = c; cx.setLineDash([4, 4]); cx.lineWidth = 1;
     cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke(); cx.setLineDash([]);
+  } else if (d.type === 'fibx') { // 추세 기반 피보나치 확장: A→B 추세, C에서 같은 폭 비율로 위(아래)
+    const A = toXY(d.a), B = toXY(d.b), C = d.c ? toXY(d.c) : null; if (!A || !B) return;
+    cx.setLineDash([4, 4]); cx.lineWidth = 1; cx.strokeStyle = c;
+    cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); if (C) cx.lineTo(C.x, C.y); cx.stroke(); cx.setLineDash(dash);
+    if (C) {
+      const x0 = C.x, x1 = Math.max(plotW(), x0); cx.font = FONT;
+      FIBX.forEach(f => {
+        const p = fxP(d, f), y = yOf(p); if (y == null) return;
+        cx.strokeStyle = f === 0.618 ? '#ffeb00' : f === 1 ? '#26a69a' : f === 1.618 ? '#ef5350' : c; cx.lineWidth = hi ? 2 : 1;
+        cx.beginPath(); cx.moveTo(x0, y); cx.lineTo(x1, y); cx.stroke();
+        cx.fillStyle = cx.strokeStyle; cx.fillText(`${f} (${fmt(p)})`, x0 + 4, y - 3);
+      });
+    }
+    if (hi || d === temp) { dot(A, c); dot(B, c); if (C) dot(C, c); }
   } else if (d.type === 'rect') { // 사각형: 테두리 + 옅은 채우기
     const A = toXY(d.a), B = toXY(d.b); if (!A || !B) return;
     const x = Math.min(A.x, B.x), y = Math.min(A.y, B.y), W = Math.abs(B.x - A.x), H = Math.abs(B.y - A.y);
@@ -847,6 +869,7 @@ function hit(P) {
     if (d.type === 'line' || d.type === 'ray') { const A = toXY(d.a), B = toXY(d.b); if (A && B) dist = segDist(P, A, d.type === 'ray' ? rayEnd(A, B) : B); }
     else if (d.type === 'hline' || d.type === 'hray') { const y = yOf(d.p), x0 = d.type === 'hray' ? toXY({t: d.t, p: d.p})?.x ?? 0 : 0; if (y != null && P.x >= x0 - 4) dist = Math.abs(P.y - y); }
     else if (d.type === 'fib') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) - 4) dist = Math.min(...FIB.map(f => Math.abs(P.y - (yOf(d.b.p - (d.b.p - d.a.p) * f) ?? -1e9)))); }
+    else if (d.type === 'fibx') { const A = toXY(d.a), B = toXY(d.b), C = d.c && toXY(d.c); if (A && B) dist = segDist(P, A, B); if (C) { dist = Math.min(dist, segDist(P, B, C)); if (P.x >= C.x - 4) dist = Math.min(dist, ...FIBX.map(f => Math.abs(P.y - (yOf(fxP(d, f)) ?? -1e9)))); } }
     else if (d.type === 'rect' && rectEdge(d, P)) dist = 0;
     else if (d.type === 'range' || d.type === 'rect') { const A = toXY(d.a), B = toXY(d.b); if (A && B && P.x >= Math.min(A.x, B.x) && P.x <= Math.max(A.x, B.x) && P.y >= Math.min(A.y, B.y) && P.y <= Math.max(A.y, B.y)) dist = 0; }
     else if (d.type === 'brush') { const Q = d.pts.map(toXY).filter(Boolean); for (let i = 1; i < Q.length; i++) dist = Math.min(dist, segDist(P, Q[i - 1], Q[i])); }
@@ -857,7 +880,7 @@ function hit(P) {
 }
 
 function setTool(t) {
-  tool = t; temp = null;
+  tool = t; temp = null; try { setGrpBtn(t); } catch (e) {}
   ruler = null;
   cv.classList.toggle('act', t !== 'cursor'); $('drawR').classList.toggle('act', t !== 'cursor');
   if (t === 'cursor' && ghostX && ghostX.pane === 'both') ghostX = null;
@@ -895,6 +918,10 @@ paneOn('pointerdown', e => {
     const L = local(e), inp = $('txtIn');
     const A = toXY(p) || L; inp.style.left = (A.x - 7) + 'px'; inp.style.top = (A.y - 19 + paneOff()) + 'px'; inp.style.display = 'block'; inp.value = ''; inp.dataset.edit = ''; inp.dataset.pane = PANE; inp.dataset.t = p.t; inp.dataset.p = p.p;
     setTimeout(() => { fitTxt(); inp.focus(); }, 0);
+  } else if (tool === 'fibx') { // 클릭 1: 시작, 클릭 2: 추세 끝, 클릭 3: 되돌림 지점
+    if (!temp) temp = {type: 'fibx', a: p, b: p, pane: PANE === 'rsi' ? 'rsi' : undefined};
+    else if (!temp.c) { temp.b = p; temp.c = p; }
+    else { temp.c = p; finish(temp); }
   } else if (['line', 'ray', 'fib', 'range', 'rect', 'zone'].includes(tool)) {
     if (!temp) temp = {type: tool, a: p, b: p, pane: PANE === 'rsi' && tool !== 'zone' ? 'rsi' : undefined};
     else { temp.b = p; finish(temp); }
@@ -934,6 +961,7 @@ paneOn('pointermove', e => {
   const p = posOf(e, tool !== 'brush'); if (!p) return;
   if (tool === 'brush' && down && temp) temp.pts.push(p);
   else if (tool === 'ruler' && ruler) ruler.b = p;
+  else if (temp && temp.type === 'fibx' && temp.c) temp.c = p;
   else if (temp && temp.b) temp.b = p;
 }, undefined, true);
 paneOn('pointerup', () => {
@@ -943,6 +971,10 @@ paneOn('pointerup', () => {
   else if (tool === 'ruler' && ruler) { // 끌어서 그린 경우엔 바로 확정
     const A = toXY(ruler.a), B = toXY(ruler.b);
     if (A && B && Math.hypot(A.x - B.x, A.y - B.y) > 8) { const r = ruler; setTool('cursor'); ruler = r; }
+  }
+  else if (temp && temp.type === 'fibx') { // 끌어서 A→B를 그렸으면 다음은 C
+    const A = toXY(temp.a), B = toXY(temp.b);
+    if (!temp.c && A && B && Math.hypot(A.x - B.x, A.y - B.y) > 8) temp.c = temp.b;
   }
   else if (temp && temp.b) {
     const A = toXY(temp.a), B = toXY(temp.b); // 드래그로 그린 경우 바로 확정
@@ -1014,7 +1046,8 @@ function startDrag(d, L) {
   let handle = null;
   if (d.a && d.b) {
     const A = toXY(d.a), B = toXY(d.b);
-    if (A && Math.hypot(A.x - L.x, A.y - L.y) < 9) handle = 'a'; else if (B && Math.hypot(B.x - L.x, B.y - L.y) < 9) handle = 'b';
+    const C = d.c ? toXY(d.c) : null;
+    if (A && Math.hypot(A.x - L.x, A.y - L.y) < 9) handle = 'a'; else if (B && Math.hypot(B.x - L.x, B.y - L.y) < 9) handle = 'b'; else if (C && Math.hypot(C.x - L.x, C.y - L.y) < 9) handle = 'c';
     else if (d.type === 'rect') handle = rectEdge(d, L); // 변을 잡으면 그 변만 이동
   }
   drag = {d, o: JSON.parse(JSON.stringify(d)), p0, handle, pane: PANE};
@@ -1030,7 +1063,7 @@ function dragMove(e) {
   else if (d.type === 'hline') d.p = o.p + dp;
   else if (d.type === 'hray') { d.t = o.t + dt; d.p = o.p + dp; }
   else if (d.type === 'brush') d.pts = o.pts.map(q => mv(q, dt, dp));
-  else { if (o.a) d.a = mv(o.a, dt, dp); if (o.b) d.b = mv(o.b, dt, dp); }
+  else { if (o.a) d.a = mv(o.a, dt, dp); if (o.b) d.b = mv(o.b, dt, dp); if (o.c) d.c = mv(o.c, dt, dp); }
 }
 addEventListener('pointerup', () => { if (drag) { drag = null; save(); $('main').style.cursor = $('rsi').style.cursor = ''; } });
 ['mousedown', 'touchstart'].forEach(t => ['main', 'rsi'].forEach(id => $(id).addEventListener(t, e => { if (drag) e.stopPropagation(); }, {capture: true, passive: true})));
@@ -1068,6 +1101,23 @@ $('tools').addEventListener('click', e => {
   if (b.dataset.act === 'del') delSel();
   if (b.dataset.act === 'clear' && drawings.length) { drawings = []; sel = null; ruler = null; save(); }
 });
+// 선·피보나치 도구 묶음: 버튼 하나 + 마우스 올리면 오른쪽 작은 화살표 → 종류 고르기. 마지막에 고른 게 버튼에 남음
+const TGRP = {"line": ["line", "ray", "hline", "hray"], "fib": ["fib", "fibx"]}, TICON = {"line": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L20 4\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"20\" cy=\"4\" r=\"1.6\"/></svg>", "ray": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20L22 2\"/><circle cx=\"4\" cy=\"20\" r=\"1.6\"/><circle cx=\"11\" cy=\"13\" r=\"1.6\"/></svg>", "hline": "<svg viewBox=\"0 0 24 24\"><path d=\"M2 12h20\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\"/></svg>", "hray": "<svg viewBox=\"0 0 24 24\"><path d=\"M6 12h16\"/><circle cx=\"6\" cy=\"12\" r=\"1.6\"/></svg>", "fib": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 5h18M3 10h18M3 14h18M3 19h18\" stroke-dasharray=\"2 2\"/><path d=\"M5 19L19 5\"/></svg>", "fibx": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 4h18M3 8h18M3 12h18\" stroke-dasharray=\"2 2\"/><path d=\"M4 21l6-9 4 5 6-12\"/></svg>"}, TNAME = {"line": "추세선", "ray": "연장선", "hline": "수평선 (Alt+H)", "hray": "수평 레이 (Alt+J)", "fib": "피보나치 되돌림", "fibx": "추세 기반 피보나치 확장 (클릭 3번)"};
+const grpOf = t => Object.keys(TGRP).find(g => TGRP[g].includes(t));
+function setGrpBtn(t) {
+  const g = grpOf(t); if (!g) return; const b = document.querySelector(`.tgrp[data-grp="${g}"] button`); if (!b || b.dataset.tool === t) return;
+  b.dataset.tool = t; b.title = TNAME[t]; b.innerHTML = TICON[t]; const m = store.get('tgrp', {}); m[g] = t; store.set('tgrp', m);
+}
+Object.entries(store.get('tgrp', {})).forEach(([g, t]) => { if (TGRP[g] && TGRP[g].includes(t)) setGrpBtn(t); });
+$('tools').addEventListener('click', e => {
+  const a = e.target.closest('.tarr'); if (!a) return; e.stopPropagation();
+  const g = a.parentNode.dataset.grp, f = $('tfly');
+  if (f.style.display === 'block' && f.dataset.grp === g) { f.style.display = 'none'; return; }
+  f.dataset.grp = g; f.innerHTML = TGRP[g].map(t => `<button data-pick="${t}" class="${t === tool ? 'on' : ''}">${TICON[t]}<span>${TNAME[t]}</span></button>`).join('');
+  const r = a.parentNode.getBoundingClientRect(); f.style.display = 'block'; f.style.left = (r.right + 6) + 'px'; f.style.top = Math.min(r.top, innerHeight - f.offsetHeight - 8) + 'px';
+}, true);
+$('tfly').addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (!b) return; setGrpBtn(b.dataset.pick); setTool(b.dataset.pick); $('tfly').style.display = 'none'; });
+addEventListener('pointerdown', e => { if (!e.target.closest('#tfly') && !e.target.closest('.tarr')) $('tfly').style.display = 'none'; }, true);
 // 프랙탈 끄기: 구간·예상 흐름·결과 지우고 패널 닫기
 function fractalOff() {
   setTool('cursor'); api.zone = null; temp = null;
@@ -1112,7 +1162,7 @@ function shiftD(d, dt, dp) {
   if (d.type === 'hline') d.p += dp;
   else if (d.type === 'hray') { d.t += dt; d.p += dp; }
   else if (d.type === 'brush') d.pts = d.pts.map(q => mv(q, dt, dp));
-  else { if (d.a) d.a = mv(d.a, dt, dp); if (d.b) d.b = mv(d.b, dt, dp); }
+  else { if (d.a) d.a = mv(d.a, dt, dp); if (d.b) d.b = mv(d.b, dt, dp); if (d.c) d.c = mv(d.c, dt, dp); }
 }
 function copySel() { const d = drawings.find(x => x.id === sel); if (d) { clip = JSON.parse(JSON.stringify(d)); pasteN = 0; } return !!d; }
 function paste() {
@@ -1216,7 +1266,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick(); setTimeout(() => drawSync(false), 1500);
 }
 </script>
-<script src="fractal.js?v=45"></script>
+<script src="fractal.js?v=46"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
