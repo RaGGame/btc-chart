@@ -1097,8 +1097,8 @@ $('stylePop').addEventListener('click', e => {
   const k = b.dataset.sc != null ? 'c' : b.dataset.sw ? 'w' : b.dataset.ss ? 'ls' : null; if (!k) return;
   const v = k === 'c' ? (b.dataset.sc || null) : k === 'w' ? +b.dataset.sw : (b.dataset.ss === 'solid' ? null : b.dataset.ss);
   const d = drawings.find(x => x.id === sel);
-  if (d) { if (!tog.lock) { if (v == null) delete d[k]; else d[k] = v; save(); } } // 선택한 그림만 바꿈
-  else { dstyle[k] = v; store.set('dstyle', dstyle); } // 선택 없으면 새로 그릴 그림 기본값
+  if (d) { if (tog.lock) return; if (v == null) delete d[k]; else d[k] = v; save(); } // 선택한 그림 바꿈
+  dstyle[k] = v; store.set('dstyle', dstyle); // 직전에 바꾼 모양이 다음 그림 기본값 (기본 버튼이면 도구 기본색으로)
   renderStylePop();
 });
 addEventListener('pointerdown', e => { if (!e.target.closest('#stylePop') && !e.target.closest('#styleBtn')) $('stylePop').style.display = 'none'; }, true);
@@ -1216,7 +1216,7 @@ syncMenus(); syncTog(); applyInd();
 load(); ticker(); tick(); setTimeout(() => drawSync(false), 1500);
 }
 </script>
-<script src="fractal.js?v=44"></script>
+<script src="fractal.js?v=45"></script>
 <script src="alerts.js?v=3"></script>
 </body>
 </html>
