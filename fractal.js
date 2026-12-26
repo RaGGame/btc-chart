@@ -214,7 +214,17 @@ function legC(o,h,l,c,r,qs,qe,hz,top){const TH=.2,TOL=.08,LAM=.3,W=qe-qs+1,N=c.l
   LENS.forEach((L,li)=>{const sEnd=Math.min(qs-L-W,N-L-hz);
     for(let s=219;s<sEnd;s+=stp){const f=ev(s,L);if(f<1e9)all.push([f,s,L,sEnd]);if((cnt&32767)===0)postMessage({p:(li+s/qs)/LENS.length});}});
   if(stp>1){all.sort((a,b)=>a[0]-b[0]);const add=[];for(const [f,s,L,sEnd] of all.slice(0,4000))for(let dz=1-stp;dz<stp;dz++){const z=s+dz;if(dz&&z>=219&&z<sEnd){const g=ev(z,L);if(g<1e9)add.push([g,z,L]);}}all.push(...add);}
-  all.sort((a,b)=>a[0]-b[0]);const picked=[];
+  all.sort((a,b)=>a[0]-b[0]);
+  // C3 (사용자 12/26 "C3이 낫네"): C 상위 5000을 흐름 방향 어긋남(off)으로 다시 정렬 — research/v15_flowdir.py
+  const dirs=(us,H,Lo,R,n)=>{const out=[];for(const typ of [1,-1]){const z=[];for(let a=0;a<us.length;a++)if(Q.k[a]===typ)z.push(us[a]);
+      const ex=(i)=>{let v=typ===1?-Infinity:Infinity;for(let j=Math.max(0,i-2);j<Math.min(n,i+3);j++)v=typ===1?Math.max(v,R[j]):Math.min(v,R[j]);return v;};
+      for(let j=1;j<z.length;j++){const p=z[j-1],q=z[j],dp=typ===1?H[q]-H[p]:Lo[q]-Lo[p],dr=ex(q)-ex(p);out.push([Math.abs(dp)<.04?0:Math.sign(dp),Math.abs(dr)<2.5?0:Math.sign(dr)]);}}return out;};
+  const qd=dirs(Q.t,qA.H,qA.L,qA.R,W);
+  const top5=all.slice(0,5000).map(([f,s0,L])=>{let off=0;if(qd.length){prepC(o,h,l,c,r,s0,L,A);const x=matchC(Q,qC,qR,W,A,L,TOL,LAM,D,Bk,true),cd=dirs(x.us,A.H,A.L,A.R,L);
+      let sp=0,sr=0;for(let j=0;j<qd.length;j++){sp+=Math.abs(cd[j][0]-qd[j][0])/2;sr+=Math.abs(cd[j][1]-qd[j][1])/2;}off=(sp+sr)/qd.length;}
+    return [f+.2*off,s0,L];});
+  top5.sort((a,b)=>a[0]-b[0]);all.length=0;all.push(...top5);
+  const picked=[];
   for(const [f,s0,L] of all){if(picked.every(p=>s0+L<=p.s||p.s+p.L<=s0)){prepC(o,h,l,c,r,s0,L,A);const x=matchC(Q,qC,qR,W,A,L,TOL,LAM,D,Bk,true);
       picked.push({s:s0,e:s0+L-1,L,d:f,piv:x.piv,sh:x.sh,rs:x.rs,us:x.us.map(u=>s0+u),kind:Q.k.slice(),rank:picked.length+1});}
     if(picked.length>=top)break;}
